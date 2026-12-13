@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roblox Clothing Generator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%237c6cff' d='M8 3 4 5 1 9.5 4 11.5l2-1.5V21h12V10l2 1.5 3-2L20 5l-4-2c-.7 1.4-2.2 2.2-4 2.2S8.7 4.4 8 3Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/site.css">
+<!-- Plain scripts, not modules, so the page also works when opened straight from disk. -->
+<script src="js/template.js" defer></script>
+<script src="js/fabric.js" defer></script>
+<script src="js/items.js" defer></script>
+<script src="js/outfit.js" defer></script>
+<script src="js/preview.js" defer></script>
+<script src="js/zip.js" defer></script>
+<script src="js/main.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1>Roblox Clothing Generator</h1>
+  <div class="downloads">
+    <button type="button" class="primary" id="dl-shirt">Download shirt</button>
+    <button type="button" class="primary" id="dl-pants">Download pants</button>
+    <button type="button" id="dl-tshirt" title="The front graphics and logos as a 512×512 classic T-shirt image">T-shirt image</button>
+    <button type="button" id="dl-layers" title="Every item on the current garment as its own 585×559 PNG, numbered from the bottom up">Layers .zip</button>
+  </div>
+</header>
+
+<main>
+  <aside class="stage">
+    <div class="switch" role="group" aria-label="Preview type">
+      <button type="button" data-view="model" aria-pressed="true">Character</button>
+      <button type="button" data-view="flat" aria-pressed="false">Template</button>
+    </div>
+    <figure id="model-box">
+      <canvas id="model" role="img" aria-label="Character wearing the outfit. Drag to turn." tabindex="0"></canvas>
+    </figure>
+    <figure id="flat-box" hidden>
+      <canvas id="flat" width="585" height="559" role="img" aria-label="Flat template"></canvas>
+    </figure>
+    <div class="row" id="angles">
+      <button type="button" data-yaw="0">Front</button>
+      <button type="button" data-yaw="90">Right side</button>
+      <button type="button" data-yaw="180">Back</button>
+      <button type="button" data-yaw="-90">Left side</button>
+    </div>
+    <label class="check" id="guides-label" hidden><input type="checkbox" id="guides"> Show face outlines (not saved in the PNG)</label>
+    <div class="skins" id="skins" role="group" aria-label="Skin colour"></div>
+    <label class="check"><input type="checkbox" id="shading" checked> Fabric shading and creases</label>
+    <p class="note" id="message" role="status"></p>
+  </aside>
+
+  <section class="wardrobe">
+    <div class="bar">
+      <div class="switch" role="group" aria-label="Garment">
+        <button type="button" data-garment="shirt" aria-pressed="true">Shirt</button>
+        <button type="button" data-garment="pants" aria-pressed="false">Pants</button>
+      </div>
+      <div class="row">
+        <button type="button" id="randomize">Random outfit</button>
+        <button type="button" id="clear">Clear</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+    </div>
+    <div id="sections"></div>
+    <details class="section" open>
+      <summary><h2>Your images</h2><span>stay in this browser, gone on reload</span></summary>
+      <div class="body">
+        <p class="note">A 585×559 PNG is added as a full layer. Any other image is placed on the torso as a logo.</p>
+        <button type="button" id="add-image">Add image</button>
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <div id="custom"></div>
+      </div>
+    </details>
+    <details class="section">
+      <summary><h2>Uploading to Roblox</h2></summary>
+      <div class="body">
+        <ol>
+          <li>Download the shirt and pants PNGs.</li>
+          <li>Try them in Roblox Studio first. That is free.</li>
+          <li>Upload them in the <a href="https://create.roblox.com/dashboard/creations" target="_blank" rel="noopener">Creator Dashboard</a>. Roblox charged 80 Robux per upload in December 2026 and needs an ID-verified account.</li>
+        </ol>
+        <p class="note">Only upload art you made or may use. Roblox removes copied logos and brands. <a href="https://create.roblox.com/docs/art/classic-clothing" target="_blank" rel="noopener">Official classic clothing guide</a>.</p>
+      </div>
+    </details>
+  </section>
+</main>
+<noscript><p class="note">The generator needs JavaScript turned on.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,411 @@
+// Page controller: builds the wardrobe, paints what's worn, draws the previews and saves files.
+(function (RCG) {
+  "use strict";
+  const { template, preview, makeKit, zip } = RCG;
+  const O = RCG.outfit;
+  const { W, H, RECTS, paint } = template;
+  const SAVE_KEY = "roblox-clothing-generator";
+  const SKINS = ["#f6cfa8", "#eab892", "#d9a47e", "#cc8e69", "#af7a58", "#7c5c46", "#564236", "#f5cd30", "#a1c48c", "#c9ccd3"];
+  const $ = id => document.getElementById(id);
+  const all = selector => document.querySelectorAll(selector);
+  const newCanvas = (w = W, h = H) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children.filter(c => c != null));
+    return node;
+  };
+
+  let state = load();
+  const view = { kind: "model", yaw: 25, pitch: 0.16, guides: false };
+  const composite = { shirt: newCanvas(), pants: newCanvas() };
+  const cache = new Map();        // item id -> { key, canvas }
+  let nextImage = 1;
+
+  function load() {
+    try { return O.restore(JSON.parse(localStorage.getItem(SAVE_KEY))); } catch { return O.create(); }
+  }
+  function save() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(O.serialize(state))); } catch { /* storage blocked: nothing kept */ }
+  }
+
+  // ---- Painting -----------------------------------------------------------------------------------------
+
+  // One built-in item on its own full-size template, repainted only when its colours or options change.
+  function layerOf(item) {
+    const values = O.params(state, item), key = JSON.stringify([values, state.shading]);
+    let hit = cache.get(item.id);
+    if (hit?.key === key) return hit.canvas;
+    const canvas = hit?.canvas || newCanvas();
+    const ctx = canvas.getContext("2d");
+    const kit = makeKit(values, state.shading);
+    ctx.clearRect(0, 0, W, H);
+    if (item.draw) item.draw(ctx, kit);
+    else {
+      const image = ctx.createImageData(W, H);
+      paint(image.data, item.garment, p => item.shade(p, kit), { parts: item.parts });
+      ctx.putImageData(image, 0, 0);
+    }
+    cache.set(item.id, { key, canvas });
+    return canvas;
+  }
+
+  // An uploaded image that isn't a full template: placed on the front or back of the torso.
+  function drawLogo(ctx, c) {
+    const [x, y, w, h] = RECTS.torso[c.side];
+    const fit = c.size / Math.max(c.image.naturalWidth, c.image.naturalHeight);
+    const dw = c.image.naturalWidth * fit, dh = c.image.naturalHeight * fit;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.drawImage(c.image, x + (w - dw) / 2, y + c.height - dh / 2, dw, dh);
+    ctx.restore();
+  }
+
+  function drawEntry(ctx, entry) {
+    if (entry.item) ctx.drawImage(layerOf(entry.item), 0, 0);
+    else if (entry.custom.logo) drawLogo(ctx, entry.custom);
+    else ctx.drawImage(entry.custom.image, 0, 0);
+  }
+
+  function compose(garment) {
+    const ctx = composite[garment].getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+    for (const entry of O.stack(state, garment)) drawEntry(ctx, entry);
+  }
+
+  let pending = 0;
+  function update() {
+    pending ||= setTimeout(render, 0);
+  }
+  function render() {
+    clearTimeout(pending);
+    pending = 0;
+    O.GARMENTS.forEach(compose);
+    drawView();
+    save();
+  }
+
+  function drawView() {
+    const model = view.kind === "model";
+    $("model-box").hidden = !model;
+    $("flat-box").hidden = model;
+    $("angles").hidden = !model;
+    $("guides-label").hidden = model;
+    if (model) {
+      const canvas = $("model"), ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.round((canvas.clientWidth || 400) * ratio), height = Math.round((canvas.clientHeight || 500) * ratio);
+      if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+      preview.draw(canvas, { yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch, skin: state.skin, ...composite });
+    } else {
+      const ctx = $("flat").getContext("2d");
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(composite[state.garment], 0, 0);
+      if (view.guides) drawGuides(ctx);
+    }
+  }
+
+  function drawGuides(ctx) {
+    const limbs = state.garment === "shirt" ? { "R arm": "rarm", "L arm": "larm" } : { "R leg": "rleg", "L leg": "lleg" };
+    ctx.strokeStyle = "rgba(255,255,255,.75)";
+    ctx.fillStyle = "#fff";
+    ctx.font = "11px system-ui";
+    ctx.textAlign = "center";
+    for (const [name, part] of Object.entries({ Torso: "torso", ...limbs }))
+      for (const [face, [x, y, w, h]] of Object.entries(RECTS[part])) {
+        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        ctx.fillText(name, x + w / 2, y + h / 2 - 3);
+        ctx.fillText(face, x + w / 2, y + h / 2 + 10);
+      }
+  }
+
+  // ---- Wardrobe -----------------------------------------------------------------------------------------
+
+  // A small front view of one item, painting only the faces it needs.
+  function thumbnail(item, canvas) {
+    const values = O.params(state, item), kit = makeKit(values, true);
+    const sheet = newCanvas(), sctx = sheet.getContext("2d");
+    if (item.draw) item.draw(sctx, kit);
+    else {
+      const image = sctx.createImageData(W, H);
+      paint(image.data, item.garment, p => (p.face === "front" ? item.shade(p, kit) : null), { samples: 1, parts: item.parts });
+      sctx.putImageData(image, 0, 0);
+    }
+    const shirt = item.garment === "shirt";
+    // Front view laid out on a 256×256 sheet: arms beside the torso, legs under it.
+    const body = shirt
+      ? [["torso", 64, 0], ["rarm", -5, 0], ["larm", 197, 0]]
+      : [["torso", 64, 0], ["rleg", 61, 130], ["lleg", 131, 130]];
+    const crop = shirt ? [32, -32, 192, 192] : item.section === "shoes" ? [72, 144, 112, 112] : [40, 80, 176, 176];
+    const ctx = canvas.getContext("2d"), k = canvas.width / crop[2];
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(k, 0, 0, k, -crop[0] * k, -crop[1] * k);
+    ctx.fillStyle = "#4b4f5e";
+    for (const [part, x, y] of body) ctx.fillRect(x, y, RECTS[part].front[2], 128);
+    for (const [part, x, y] of body) ctx.drawImage(sheet, ...RECTS[part].front, x, y, RECTS[part].front[2], 128);
+  }
+
+  function editor(item, redrawThumb) {
+    const values = O.params(state, item), box = el("div", { className: "editor" });
+    const row = (label, control) => {
+      control.id = `${item.id}-${box.childElementCount}`;
+      box.append(el("label", { textContent: label, htmlFor: control.id }), control);
+    };
+    const set = (key, value) => { O.setParam(state, item, key, value); update(); };
+    const colour = (key, label) => {
+      const input = el("input", { type: "color", value: values[key] });
+      input.addEventListener("input", () => set(key, input.value));
+      input.addEventListener("change", redrawThumb);
+      row(label, input);
+    };
+    const choice = (key, label, choices) => {
+      const select = el("select", {}, ...choices.map(c => el("option", { textContent: c, value: c })));
+      select.value = values[key];
+      select.addEventListener("change", () => { set(key, select.value); redrawThumb(); });
+      row(label, select);
+    };
+    for (const o of item.options || []) {
+      if (o.choices) choice(o.key, o.label, o.choices);
+      else {
+        const input = el("input", { type: "text", value: values[o.key], maxLength: 16 });
+        input.addEventListener("input", () => set(o.key, input.value));
+        input.addEventListener("change", redrawThumb);
+        row(o.label, input);
+      }
+    }
+    colour("color", item.labels[0]);
+    colour("color2", item.labels[1]);
+    if (item.patterns) choice("pattern", "Pattern", RCG.fabric.PATTERNS);
+    return box;
+  }
+
+  const openSections = new Map();
+  function renderWardrobe() {
+    all("[data-garment]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.garment === state.garment)));
+    const focus = document.activeElement?.id;
+    $("sections").replaceChildren(...O.SECTIONS[state.garment].map(section => {
+      const items = RCG.items.filter(i => i.garment === state.garment && i.section === section.id);
+      const worn = items.filter(i => state.on[state.garment].has(i.id));
+      const cards = items.map(item => {
+        const on = state.on[item.garment].has(item.id);
+        const thumb = el("canvas", { width: 112, height: 112 });
+        thumbnail(item, thumb);
+        const input = el("input", { type: "checkbox", checked: on, id: `wear-${item.id}` });
+        input.addEventListener("change", () => {
+          O.toggle(state, item, input.checked);
+          renderWardrobe();
+          update();
+        });
+        const card = el("div", { className: on ? "item on" : "item" }, el("label", { className: "pick" }, thumb, el("b", { textContent: item.name }), input));
+        if (on) card.append(editor(item, () => thumbnail(item, thumb)));
+        return card;
+      });
+      const key = `${state.garment}/${section.id}`;
+      const details = el("details", { className: "section", open: openSections.get(key) ?? true },
+        el("summary", {}, el("h2", { textContent: section.name }),
+          el("span", { textContent: worn.length ? worn.map(i => i.name).join(", ") : section.one ? "pick one" : "pick any" })),
+        el("div", { className: "items" }, ...cards));
+      details.addEventListener("toggle", () => openSections.set(key, details.open));
+      return details;
+    }));
+    if (focus) $(focus)?.focus({ preventScroll: true });
+    renderCustom();
+  }
+
+  // ---- The user's own images ----------------------------------------------------------------------------
+
+  function renderCustom() {
+    const garment = state.garment;
+    const under = O.bottomUp(garment);
+    $("custom").replaceChildren(...state.custom[garment].map(c => {
+      const box = el("div", { className: "editor" });
+      const row = (label, control) => {
+        control.id = `image-${c.id}-${box.childElementCount}`;
+        box.append(el("label", { textContent: label, htmlFor: control.id }), control);
+      };
+      const select = (label, options, value, apply) => {
+        const control = el("select", {}, ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
+        control.value = value;
+        control.addEventListener("change", () => { apply(control.value); update(); });
+        row(label, control);
+      };
+      const slider = (label, key, min, max) => {
+        const control = el("input", { type: "range", min, max, value: c[key] });
+        control.addEventListener("input", () => { c[key] = +control.value; update(); });
+        row(label, control);
+      };
+      const levels = [["0", "Under everything"], ...under.map((s, i) => [String(i + 1), i === under.length - 1 ? "On top" : `Above ${s.name.toLowerCase()}`])];
+      select("Layer", levels.reverse(), String(c.level), v => { c.level = +v; });
+      if (c.logo) {
+        select("Side", [["front", "Front"], ["back", "Back"]], c.side, v => { c.side = v; });
+        slider("Size", "size", 12, 128);
+        slider("Height", "height", 0, 128);
+      }
+      const remove = el("button", { type: "button", textContent: "Remove" });
+      remove.addEventListener("click", () => {
+        state.custom[garment].splice(state.custom[garment].indexOf(c), 1);
+        URL.revokeObjectURL(c.image.src);
+        renderCustom();
+        update();
+      });
+      return el("div", { className: "item on" },
+        el("div", { className: "pick" }, el("img", { src: c.image.src, alt: "" }), el("b", { textContent: c.name }), remove), box);
+    }));
+  }
+
+  async function addImages(files) {
+    const garment = state.garment, errors = [];
+    for (const file of files) {
+      const image = new Image(), url = URL.createObjectURL(file);
+      image.src = url;
+      try { await image.decode(); } catch {
+        URL.revokeObjectURL(url);
+        errors.push(`${file.name} couldn't be read.`);
+        continue;
+      }
+      const logo = image.naturalWidth !== W || image.naturalHeight !== H;
+      state.custom[garment].push({ id: nextImage++, name: file.name.replace(/\.[^.]+$/, ""), image, logo,
+        level: O.topLevel(garment), side: "front", size: 64, height: 52 });
+    }
+    say(errors.join(" "));
+    renderCustom();
+    update();
+  }
+
+  // ---- Saving files -------------------------------------------------------------------------------------
+
+  const say = text => { $("message").textContent = text; };
+  const pngBlob = canvas => new Promise((resolve, reject) =>
+    canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error("The browser couldn't make the PNG."))), "image/png"));
+
+  function saveBlob(blob, name) {
+    const link = el("a", { href: URL.createObjectURL(blob), download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
+
+  async function downloadGarment(garment) {
+    render();
+    if (!O.stack(state, garment).length) return say(`There's nothing on the ${garment} to save.`);
+    saveBlob(await pngBlob(composite[garment]), `${garment}.png`);
+    say(`Saved ${garment}.png (585×559).`);
+  }
+
+  // A classic T-shirt is one square picture on the chest: the front graphics and logos, without the fabric.
+  async function downloadTshirt() {
+    const art = O.stack(state, "shirt").filter(e => (e.item ? !!e.item.draw : e.custom.logo));
+    const sheet = newCanvas(), ctx = sheet.getContext("2d");
+    for (const entry of art) drawEntry(ctx, entry);
+    const [x, y, w, h] = RECTS.torso.front;
+    if (!ctx.getImageData(x, y, w, h).data.some((v, i) => i % 4 === 3 && v))
+      return say("Add chest text, an emblem or a logo to the front first: that's what goes on a T-shirt.");
+    const out = newCanvas(512, 512), octx = out.getContext("2d");
+    octx.imageSmoothingQuality = "high";
+    // Text and emblems are redrawn at 4× so they stay sharp.
+    octx.setTransform(4, 0, 0, 4, -x * 4, -y * 4);
+    for (const entry of art) {
+      if (entry.item) entry.item.draw(octx, makeKit(O.params(state, entry.item), state.shading));
+      else drawLogo(octx, entry.custom);
+    }
+    saveBlob(await pngBlob(out), "tshirt.png");
+    say("Saved tshirt.png (512×512).");
+  }
+
+  async function downloadLayers() {
+    const garment = state.garment, entries = O.stack(state, garment);
+    if (!entries.length) return say(`There's nothing on the ${garment} to save.`);
+    const canvas = newCanvas(), ctx = canvas.getContext("2d"), files = [];
+    for (const [i, entry] of entries.entries()) {
+      ctx.clearRect(0, 0, W, H);
+      drawEntry(ctx, entry);
+      const name = (entry.item?.name || entry.custom.name).replace(/[<>:"/\\|?*]/g, "_").trim();
+      const data = new Uint8Array(await (await pngBlob(canvas)).arrayBuffer());
+      files.push({ name: `${String(i + 1).padStart(2, "0")} ${name}.png`, data });
+    }
+    saveBlob(new Blob(zip(files), { type: "application/zip" }), `${garment} layers.zip`);
+    say(`Saved ${files.length} layer${files.length === 1 ? "" : "s"}.`);
+  }
+
+  const guard = action => () => action().catch(e => say(e.message));
+  $("dl-shirt").addEventListener("click", guard(() => downloadGarment("shirt")));
+  $("dl-pants").addEventListener("click", guard(() => downloadGarment("pants")));
+  $("dl-tshirt").addEventListener("click", guard(downloadTshirt));
+  $("dl-layers").addEventListener("click", guard(downloadLayers));
+
+  // ---- Controls -----------------------------------------------------------------------------------------
+
+  all("[data-garment]").forEach(b => b.addEventListener("click", () => {
+    state.garment = b.dataset.garment;
+    renderWardrobe();
+    update();
+  }));
+  all("[data-view]").forEach(b => b.addEventListener("click", () => {
+    view.kind = b.dataset.view;
+    all("[data-view]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    update();
+  }));
+  all("[data-yaw]").forEach(b => b.addEventListener("click", () => { view.yaw = +b.dataset.yaw; drawView(); }));
+  $("guides").addEventListener("change", e => { view.guides = e.target.checked; drawView(); });
+  $("shading").addEventListener("change", e => { state.shading = e.target.checked; update(); });
+
+  const redress = change => () => {
+    change();
+    say("");
+    renderWardrobe();
+    update();
+  };
+  $("randomize").addEventListener("click", redress(() => O.randomize(state)));
+  $("clear").addEventListener("click", redress(() => O.clear(state, state.garment)));
+  $("reset").addEventListener("click", redress(() => {
+    const fresh = O.create();
+    Object.assign(state, { params: fresh.params, on: fresh.on, skin: fresh.skin, shading: fresh.shading });
+    $("shading").checked = true;
+    markSkin();
+  }));
+  $("add-image").addEventListener("click", () => $("file").click());
+  $("file").addEventListener("change", e => { addImages([...e.target.files]); e.target.value = ""; });
+
+  const markSkin = () => all("#skins button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.skin === state.skin)));
+  $("skins").replaceChildren(...SKINS.map(skin => {
+    const button = el("button", { type: "button", title: `Skin ${skin}` });
+    button.setAttribute("aria-label", `Skin ${skin}`);
+    button.dataset.skin = skin;
+    button.style.setProperty("--swatch", skin);
+    button.addEventListener("click", () => { state.skin = skin; markSkin(); update(); });
+    return button;
+  }));
+
+  // Drag, or use the arrow keys, to turn the character.
+  const model = $("model");
+  let drag = null;
+  model.addEventListener("pointerdown", e => {
+    drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch };
+    model.setPointerCapture(e.pointerId);
+    model.classList.add("turning");
+  });
+  model.addEventListener("pointermove", e => {
+    if (!drag) return;
+    view.yaw = drag.yaw + (e.clientX - drag.x) * 0.6;
+    view.pitch = Math.max(0, Math.min(0.55, drag.pitch + (e.clientY - drag.y) * 0.004));
+    drawView();
+  });
+  const release = () => { drag = null; model.classList.remove("turning"); };
+  model.addEventListener("pointerup", release);
+  model.addEventListener("pointercancel", release);
+  model.addEventListener("keydown", e => {
+    const turn = { ArrowLeft: -15, ArrowRight: 15 }[e.key];
+    if (!turn) return;
+    e.preventDefault();
+    view.yaw += turn;
+    drawView();
+  });
+  new ResizeObserver(() => { if (view.kind === "model") drawView(); }).observe($("model-box"));
+
+  $("shading").checked = state.shading;
+  markSkin();
+  renderWardrobe();
+  render();
+})(globalThis.RCG);
