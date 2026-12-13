@@ -49,6 +49,10 @@ add("shirt", "base", "stripetee", "Banded tee", ["#f1f1ee", "#2d4a6b"], {
 node --test tests/unit.test.mjs
 ```
 
+## Licence
+
+[MIT](LICENSE): use, change and share the code, keeping the copyright notice.
+
 ## Credit
 
 The idea (pick layers, preview, download) follows the [CDF Uniform Generator](https://github.com/Smithingson/CDFClothingGenerator). None of its code or artwork is used here.
