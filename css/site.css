@@ -16,6 +16,8 @@ a { color: #a99fff; }
 button { font: 600 14px/1 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--line);
   border-radius: 8px; padding: 10px 14px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button:disabled:hover { border-color: var(--line); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-visible, summary:focus-visible { outline: 2px solid #c5beff; outline-offset: 2px; }
 
@@ -23,7 +25,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-vi
   padding: 12px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
 h1 { font-size: 20px; margin: 0; }
 h2 { font-size: 15px; margin: 0; }
-.downloads, .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.downloads, .row, .project { display: flex; flex-wrap: wrap; gap: 8px; }
 
 main { display: grid; grid-template-columns: minmax(300px, 440px) minmax(0, 1fr); gap: 24px; align-items: start;
   max-width: 1240px; margin: 0 auto; padding: 20px 24px 48px; }

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RUNNING</title>
+<script defer src="../../js/zip.js"></script>
+<script defer src="../../js/webp.js"></script>
+<style>body{font:14px monospace;margin:1em}.PASS{color:#070}.FAIL{color:#b00}</style>
+</head>
+<body>
+<h3>WebP encoder check (decoded by this browser)</h3>
+<p>Comparison: alpha must match exactly everywhere; opaque pixels must match exactly; fully transparent pixels are compared by alpha only
+(browsers may drop colour under alpha 0); partly transparent pixels allow a premultiply rounding error of about 128/alpha + 1 per channel.
+Stills: createImageBitmap then canvas getImageData. Animations: ImageDecoder (WebCodecs) then VideoFrame.copyTo as RGBA.</p>
+<pre id="out"></pre>
+<script>
+window.addEventListener("DOMContentLoaded", async () => {
+  const out = document.getElementById("out"), fails = [];
+  const log = (ok, text) => {
+    out.insertAdjacentHTML("beforeend", `<span class="${ok ? "PASS" : "FAIL"}">${ok ? "PASS" : "FAIL"}</span> ${text}\n`);
+    if (!ok) fails.push(text);
+  };
+  const { webp } = globalThis.RCG;
+
+  // ---- test images ----
+  let seed = 99;
+  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24;
+  const make = (w, h, f) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d.set(f(x, y), (y * w + x) * 4); return d; };
+  const images = [
+    ["noise opaque 64x48", 64, 48, make(64, 48, () => [rnd(), rnd(), rnd(), 255])],
+    ["noise with alpha 50x37", 50, 37, make(50, 37, () => [rnd(), rnd(), rnd(), rnd()])],
+    ["gradient 200x100", 200, 100, make(200, 100, (x, y) => [x * 255 / 199 | 0, y * 255 / 99 | 0, (x + y) & 255, 255])],
+    ["flat shapes with alpha 120x90", 120, 90, make(120, 90, (x, y) => (x - 60) ** 2 + (y - 45) ** 2 < 900 ? [220, 40, 40, 255] : x < 30 ? [20, 200, 20, 128] : [0, 0, 0, 0])],
+    ["1x1 opaque", 1, 1, new Uint8ClampedArray([12, 34, 56, 255])],
+    ["1x1 transparent", 1, 1, new Uint8ClampedArray([0, 0, 0, 0])],
+    ["3x5 noise opaque", 3, 5, make(3, 5, () => [rnd(), rnd(), rnd(), 255])],
+    ["17x13 noise opaque", 17, 13, make(17, 13, () => [rnd(), rnd(), rnd(), 255])],
+    ["585x559 flat shapes", 585, 559, make(585, 559, (x, y) => x > 231 && x < 359 && y > 74 && y < 202 ? [200, 150, 90, 255] : (x ^ y) & 64 ? [240, 240, 240, 255] : [30, 30, 80, 255])],
+    ["585x559 noise with alpha", 585, 559, make(585, 559, () => [rnd(), rnd(), rnd(), rnd() < 40 ? 0 : 255])],
+  ];
+
+  function compare(name, got, want) {
+    let bad = 0, soft = 0, first = "";
+    for (let i = 0; i < want.length; i += 4) {
+      const a = want[i + 3];
+      let ok = got[i + 3] === a;
+      if (ok && a === 255) ok = got[i] === want[i] && got[i + 1] === want[i + 1] && got[i + 2] === want[i + 2];
+      else if (ok && a > 0) {
+        const tol = Math.ceil(127.5 / a) + 1; // premultiplying by a small alpha loses colour precision
+        ok = Math.abs(got[i] - want[i]) <= tol && Math.abs(got[i + 1] - want[i + 1]) <= tol && Math.abs(got[i + 2] - want[i + 2]) <= tol;
+        if (ok && (got[i] !== want[i] || got[i + 1] !== want[i + 1] || got[i + 2] !== want[i + 2])) soft++;
+      }
+      if (!ok && !bad++) first = ` first bad pixel ${i / 4}: got ${[...got.subarray(i, i + 4)]} want ${[...want.subarray(i, i + 4)]}`;
+    }
+    log(bad === 0, `${name}: ${bad} bad of ${want.length / 4} pixels${soft ? `, ${soft} partly transparent pixels differ by rounding only` : ""}${first}`);
+  }
+
+  // ---- stills ----
+  for (const [name, w, h, rgba] of images) {
+    try {
+      const bytes = webp.encode(rgba, w, h);
+      const bmp = await createImageBitmap(new Blob([bytes], { type: "image/webp" }), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0);
+      compare(`still ${name} (${bytes.length} bytes)`, ctx.getImageData(0, 0, w, h).data, rgba);
+    } catch (e) { log(false, `still ${name}: ${e && e.message || e}`); }
+  }
+
+  // ---- animation ----
+  try {
+    const W = 100, H = 75, frames = [];
+    for (let k = 0; k < 8; k++) {
+      frames.push(make(W, H, (x, y) => {
+        const cx = 15 + k * 9, cy = 20 + k * 4;
+        if (x >= cx && x < cx + 20 && y >= cy && y < cy + 25) return [250 - k * 20, 40 + k * 10, 90, 255];
+        if (k === 4 && y === 0) return [1, 2, 3, 77]; // a row of partly transparent pixels in one frame
+        return x < 10 ? [10, 120, 10, 255] : [0, 0, 0, 0];
+      }));
+    }
+    frames.push(frames[7].slice()); // identical to the one before
+    const bytes = webp.animate(frames, W, H, { durationMs: 50 });
+    if (typeof ImageDecoder === "undefined") log(false, "ImageDecoder (WebCodecs) is not available in this browser, so the animation could not be checked");
+    else {
+      const dec = new ImageDecoder({ data: bytes, type: "image/webp" });
+      await dec.tracks.ready;
+      const track = dec.tracks.selectedTrack;
+      log(track.frameCount === frames.length, `animation frame count ${track.frameCount} (expected ${frames.length}), animated=${track.animated}`);
+      for (let k = 0; k < frames.length; k++) {
+        const { image } = await dec.decode({ frameIndex: k });
+        const buf = new Uint8ClampedArray(image.allocationSize({ format: "RGBA" }));
+        await image.copyTo(buf, { format: "RGBA" });
+        compare(`animation frame ${k} ${image.codedWidth}x${image.codedHeight} (file ${bytes.length} bytes)`, buf, frames[k]);
+        image.close();
+      }
+    }
+  } catch (e) { log(false, `animation: ${e && e.message || e}`); }
+
+  document.title = fails.length ? `FAIL: ${fails.slice(0, 3).join(" | ")}` : "PASS";
+  out.insertAdjacentHTML("beforeend", `\n${fails.length ? "FAIL" : "PASS"}: ${fails.length} failure(s)\n`);
+});
+</script>
+</body>
+</html>

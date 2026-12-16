@@ -11,6 +11,9 @@
 <script src="js/fabric.js" defer></script>
 <script src="js/items.js" defer></script>
 <script src="js/outfit.js" defer></script>
+<script src="js/project.js" defer></script>
+<script src="js/compose.js" defer></script>
+<script src="js/history.js" defer></script>
 <script src="js/preview.js" defer></script>
 <script src="js/zip.js" defer></script>
 <script src="js/main.js" defer></script>
@@ -18,6 +21,13 @@
 <body>
 <header class="top">
   <h1>Roblox Clothing Generator</h1>
+  <div class="project" role="group" aria-label="Project">
+    <button type="button" id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+    <button type="button" id="redo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" disabled>Redo</button>
+    <button type="button" id="save-project" title="Save everything, pictures included, as a .rcg.json file">Save project</button>
+    <button type="button" id="open-project" title="Open a .rcg.json project file">Open project</button>
+    <input type="file" id="open-file" accept=".json,application/json" hidden>
+  </div>
   <div class="downloads">
     <button type="button" class="primary" id="dl-shirt">Download shirt</button>
     <button type="button" class="primary" id="dl-pants">Download pants</button>
@@ -64,7 +74,7 @@
     </div>
     <div id="sections"></div>
     <details class="section" open>
-      <summary><h2>Your images</h2><span>stay in this browser, gone on reload</span></summary>
+      <summary><h2>Your images</h2><span>kept in your project file</span></summary>
       <div class="body">
         <p class="note">A 585×559 PNG is added as a full layer. Any other image is placed on the torso as a logo.</p>
         <button type="button" id="add-image">Add image</button>

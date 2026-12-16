@@ -1,9 +1,9 @@
-// Page controller: builds the wardrobe, paints what's worn, draws the previews and saves files.
+// Page controller: builds the wardrobe, edits the project, draws the previews and saves files.
 (function (RCG) {
   "use strict";
   const { template, preview, makeKit, zip } = RCG;
-  const O = RCG.outfit;
-  const { W, H, RECTS, paint } = template;
+  const O = RCG.outfit, P = RCG.project, C = RCG.compose;
+  const { W, H, RECTS } = template;
   const SAVE_KEY = "roblox-clothing-generator";
   const SKINS = ["#f6cfa8", "#eab892", "#d9a47e", "#cc8e69", "#af7a58", "#7c5c46", "#564236", "#f5cd30", "#a1c48c", "#c9ccd3"];
   const $ = id => document.getElementById(id);
@@ -15,64 +15,110 @@
     return node;
   };
 
-  let state = load();
-  const view = { kind: "model", yaw: 25, pitch: 0.16, guides: false };
-  const composite = { shirt: newCanvas(), pants: newCanvas() };
-  const cache = new Map();        // item id -> { key, canvas }
-  let nextImage = 1;
+  // ---- The project and its history ----------------------------------------------------------------------
 
+  // What was last saved in this browser: a project, or an outfit from before projects existed.
   function load() {
-    try { return O.restore(JSON.parse(localStorage.getItem(SAVE_KEY))); } catch { return O.create(); }
+    try {
+      const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+      if (!saved) return P.create();
+      const project = P.migrate(saved);
+      return P.validate(project).length ? P.create() : project;
+    } catch { return P.create(); }
   }
-  function save() {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(O.serialize(state))); } catch { /* storage blocked: nothing kept */ }
+
+  let project = load();
+  let history = RCG.history.create(project);
+  const view = { kind: "model", yaw: 25, pitch: 0.16, guides: false, garment: "shirt" };
+  const composite = { shirt: newCanvas(), pants: newCanvas() };
+  const composer = C.create();
+  const decoded = new Map();      // image key -> { url, image: { width, height, data } }
+  const remembered = new Map();   // item id -> the colours it had when last taken off
+  let sheets = null;              // the last composed { shirt, pants, tshirt }
+
+  let saveTimer = 0, savedNote = false;
+  function autosave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(SAVE_KEY, P.toJSON(project)); return; } catch { /* too big, or storage blocked */ }
+      try {
+        // Pictures are the big part: keep the outfit without them rather than nothing.
+        const small = P.clone(project);
+        small.images = {};
+        for (const sheet of P.SHEETS) small.sheets[sheet] = small.sheets[sheet].filter(l => l.kind !== "image");
+        localStorage.setItem(SAVE_KEY, P.toJSON(small));
+        if (!savedNote) say("Your pictures are too big to keep in this browser. Use Save project to keep them.");
+        savedNote = true;
+      } catch { /* storage blocked: nothing kept */ }
+    }, 400);
   }
+  addEventListener("pagehide", () => { if (saveTimer) { clearTimeout(saveTimer); try { localStorage.setItem(SAVE_KEY, P.toJSON(project)); } catch { /* ignore */ } } });
+
+  // A change was made to `project`: remember it for undo, repaint, and queue the autosave.
+  // Changes with the same `group` in quick succession (dragging a colour picker) make one undo step.
+  function commit(group = null) {
+    history.push(project, group);
+    updateHistoryButtons();
+    update();
+    autosave();
+  }
+  function updateHistoryButtons() {
+    $("undo").disabled = !history.canUndo();
+    $("redo").disabled = !history.canRedo();
+  }
+  async function step(snapshot) {
+    if (!snapshot) return;
+    project = snapshot;
+    await syncImages();
+    $("shading").checked = project.shading !== false;
+    markSkin();
+    renderWardrobe();
+    updateHistoryButtons();
+    update();
+    autosave();
+  }
+  const undo = () => step(history.undo());
+  const redo = () => step(history.redo());
+
+  // ---- Pictures: kept as data URLs in the project, decoded to RGBA for compose --------------------------
+
+  async function decodeUrl(url) {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = newCanvas(image.naturalWidth, image.naturalHeight), ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const { width, height, data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return { width, height, data };
+  }
+
+  // Decode any picture in the project that isn't decoded yet. A picture that won't open is dropped.
+  async function syncImages() {
+    for (const key of [...decoded.keys()]) if (!(key in project.images)) decoded.delete(key);
+    const bad = [];
+    for (const [key, url] of Object.entries(project.images)) {
+      if (decoded.get(key)?.url === url) continue;
+      try { decoded.set(key, { url, image: await decodeUrl(url) }); } catch { bad.push(key); }
+    }
+    for (const key of bad) {
+      delete project.images[key];
+      for (const sheet of P.SHEETS) project.sheets[sheet] = project.sheets[sheet].filter(l => !(l.kind === "image" && l.src === `img:${key}`));
+    }
+    if (bad.length) say(`${bad.length} picture${bad.length === 1 ? "" : "s"} in the file couldn't be read and ${bad.length === 1 ? "was" : "were"} left out.`);
+  }
+  const pictures = () => Object.fromEntries([...decoded].map(([key, { image }]) => [key, image]));
 
   // ---- Painting -----------------------------------------------------------------------------------------
 
-  // One built-in item on its own full-size template, repainted only when its colours or options change.
-  function layerOf(item) {
-    const values = O.params(state, item), key = JSON.stringify([values, state.shading]);
-    let hit = cache.get(item.id);
-    if (hit?.key === key) return hit.canvas;
-    const canvas = hit?.canvas || newCanvas();
-    const ctx = canvas.getContext("2d");
-    const kit = makeKit(values, state.shading);
-    ctx.clearRect(0, 0, W, H);
-    if (item.draw) item.draw(ctx, kit);
-    else {
-      const image = ctx.createImageData(W, H);
-      paint(image.data, item.garment, p => item.shade(p, kit), { parts: item.parts });
-      ctx.putImageData(image, 0, 0);
-    }
-    cache.set(item.id, { key, canvas });
-    return canvas;
-  }
-
-  // An uploaded image that isn't a full template: placed on the front or back of the torso.
-  function drawLogo(ctx, c) {
-    const [x, y, w, h] = RECTS.torso[c.side];
-    const fit = c.size / Math.max(c.image.naturalWidth, c.image.naturalHeight);
-    const dw = c.image.naturalWidth * fit, dh = c.image.naturalHeight * fit;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-    ctx.drawImage(c.image, x + (w - dw) / 2, y + c.height - dh / 2, dw, dh);
-    ctx.restore();
-  }
-
-  function drawEntry(ctx, entry) {
-    if (entry.item) ctx.drawImage(layerOf(entry.item), 0, 0);
-    else if (entry.custom.logo) drawLogo(ctx, entry.custom);
-    else ctx.drawImage(entry.custom.image, 0, 0);
-  }
-
-  function compose(garment) {
-    const ctx = composite[garment].getContext("2d");
-    ctx.clearRect(0, 0, W, H);
-    for (const entry of O.stack(state, garment)) drawEntry(ctx, entry);
-  }
+  // Built-in text and emblems are drawn with the canvas; compose asks for them through this.
+  const hooks = {
+    draw(item, kit, geom) {
+      const canvas = newCanvas(geom.width, geom.height), ctx = canvas.getContext("2d");
+      ctx.setTransform(geom.scale, 0, 0, geom.scale, -geom.ox * geom.scale, -geom.oy * geom.scale);
+      item.draw(ctx, kit);
+      return ctx.getImageData(0, 0, geom.width, geom.height).data;
+    },
+  };
 
   let pending = 0;
   function update() {
@@ -81,9 +127,9 @@
   function render() {
     clearTimeout(pending);
     pending = 0;
-    O.GARMENTS.forEach(compose);
+    sheets = composer.render(project, pictures(), hooks);
+    for (const garment of O.GARMENTS) composite[garment].getContext("2d").putImageData(new ImageData(sheets[garment], W, H), 0, 0);
     drawView();
-    save();
   }
 
   function drawView() {
@@ -96,17 +142,17 @@
       const canvas = $("model"), ratio = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.round((canvas.clientWidth || 400) * ratio), height = Math.round((canvas.clientHeight || 500) * ratio);
       if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-      preview.draw(canvas, { yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch, skin: state.skin, ...composite });
+      preview.draw(canvas, { yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch, skin: project.skin, ...composite });
     } else {
       const ctx = $("flat").getContext("2d");
       ctx.clearRect(0, 0, W, H);
-      ctx.drawImage(composite[state.garment], 0, 0);
+      ctx.drawImage(composite[view.garment], 0, 0);
       if (view.guides) drawGuides(ctx);
     }
   }
 
   function drawGuides(ctx) {
-    const limbs = state.garment === "shirt" ? { "R arm": "rarm", "L arm": "larm" } : { "R leg": "rleg", "L leg": "lleg" };
+    const limbs = view.garment === "shirt" ? { "R arm": "rarm", "L arm": "larm" } : { "R leg": "rleg", "L leg": "lleg" };
     ctx.strokeStyle = "rgba(255,255,255,.75)";
     ctx.fillStyle = "#fff";
     ctx.font = "11px system-ui";
@@ -121,14 +167,20 @@
 
   // ---- Wardrobe -----------------------------------------------------------------------------------------
 
+  // The colours and options an item uses: what it is worn with, what it had before, or its defaults.
+  const valuesOf = item => {
+    const layer = P.find(project, item.garment, item.id);
+    return { ...O.defaults(item), ...(layer ? layer.params : remembered.get(item.id)) };
+  };
+
   // A small front view of one item, painting only the faces it needs.
   function thumbnail(item, canvas) {
-    const values = O.params(state, item), kit = makeKit(values, true);
+    const values = valuesOf(item), kit = makeKit(values, true);
     const sheet = newCanvas(), sctx = sheet.getContext("2d");
     if (item.draw) item.draw(sctx, kit);
     else {
       const image = sctx.createImageData(W, H);
-      paint(image.data, item.garment, p => (p.face === "front" ? item.shade(p, kit) : null), { samples: 1, parts: item.parts });
+      template.paint(image.data, item.garment, p => (p.face === "front" ? item.shade(p, kit) : null), { samples: 1, parts: item.parts });
       sctx.putImageData(image, 0, 0);
     }
     const shirt = item.garment === "shirt";
@@ -146,13 +198,13 @@
     for (const [part, x, y] of body) ctx.drawImage(sheet, ...RECTS[part].front, x, y, RECTS[part].front[2], 128);
   }
 
-  function editor(item, redrawThumb) {
-    const values = O.params(state, item), box = el("div", { className: "editor" });
+  function editor(item, layer, redrawThumb) {
+    const values = P.paramsOf(layer), box = el("div", { className: "editor" });
     const row = (label, control) => {
       control.id = `${item.id}-${box.childElementCount}`;
       box.append(el("label", { textContent: label, htmlFor: control.id }), control);
     };
-    const set = (key, value) => { O.setParam(state, item, key, value); update(); };
+    const set = (key, value) => { P.setParam(project, layer, key, value); commit(`${layer.id}:${key}`); };
     const colour = (key, label) => {
       const input = el("input", { type: "color", value: values[key] });
       input.addEventListener("input", () => set(key, input.value));
@@ -182,26 +234,34 @@
 
   const openSections = new Map();
   function renderWardrobe() {
-    all("[data-garment]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.garment === state.garment)));
+    const garment = view.garment;
+    all("[data-garment]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.garment === garment)));
     const focus = document.activeElement?.id;
-    $("sections").replaceChildren(...O.SECTIONS[state.garment].map(section => {
-      const items = RCG.items.filter(i => i.garment === state.garment && i.section === section.id);
-      const worn = items.filter(i => state.on[state.garment].has(i.id));
+    $("sections").replaceChildren(...O.SECTIONS[garment].map(section => {
+      const items = RCG.items.filter(i => i.garment === garment && i.section === section.id);
+      const worn = items.filter(i => P.find(project, garment, i.id));
       const cards = items.map(item => {
-        const on = state.on[item.garment].has(item.id);
+        const layer = P.find(project, garment, item.id), on = !!layer;
         const thumb = el("canvas", { width: 112, height: 112 });
         thumbnail(item, thumb);
         const input = el("input", { type: "checkbox", checked: on, id: `wear-${item.id}` });
         input.addEventListener("change", () => {
-          O.toggle(state, item, input.checked);
+          if (input.checked) {
+            // Taking over a one-at-a-time section: remember what the other item had.
+            if (section.one) for (const l of P.garmentLayers(project, garment)) if (O.byId.get(l.item)?.section === section.id) remembered.set(l.item, l.params);
+            P.wear(project, item, true, remembered.get(item.id));
+          } else {
+            remembered.set(item.id, layer.params);
+            P.wear(project, item, false);
+          }
           renderWardrobe();
-          update();
+          commit();
         });
         const card = el("div", { className: on ? "item on" : "item" }, el("label", { className: "pick" }, thumb, el("b", { textContent: item.name }), input));
-        if (on) card.append(editor(item, () => thumbnail(item, thumb)));
+        if (on) card.append(editor(item, layer, () => thumbnail(item, thumb)));
         return card;
       });
-      const key = `${state.garment}/${section.id}`;
+      const key = `${garment}/${section.id}`;
       const details = el("details", { className: "section", open: openSections.get(key) ?? true },
         el("summary", {}, el("h2", { textContent: section.name }),
           el("span", { textContent: worn.length ? worn.map(i => i.name).join(", ") : section.one ? "pick one" : "pick any" })),
@@ -215,11 +275,14 @@
 
   // ---- The user's own images ----------------------------------------------------------------------------
 
+  // A full-template picture is anchored to the sheet; any other is a logo on the front or back of the torso.
+  // Size is the picture's longer side as a fraction of the torso's width (128 px); height is the centre, from the top.
+  const FACE = 128;
+
   function renderCustom() {
-    const garment = state.garment;
-    const under = O.bottomUp(garment);
-    $("custom").replaceChildren(...state.custom[garment].map(c => {
-      const box = el("div", { className: "editor" });
+    const garment = view.garment, under = O.bottomUp(garment), layers = project.sheets[garment];
+    $("custom").replaceChildren(...layers.filter(l => l.kind === "image").map(c => {
+      const box = el("div", { className: "editor" }), logo = c.anchor !== "sheet";
       const row = (label, control) => {
         control.id = `image-${c.id}-${box.childElementCount}`;
         box.append(el("label", { textContent: label, htmlFor: control.id }), control);
@@ -227,50 +290,60 @@
       const select = (label, options, value, apply) => {
         const control = el("select", {}, ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
         control.value = value;
-        control.addEventListener("change", () => { apply(control.value); update(); });
+        control.addEventListener("change", () => { apply(control.value); commit(); });
         row(label, control);
       };
-      const slider = (label, key, min, max) => {
-        const control = el("input", { type: "range", min, max, value: c[key] });
-        control.addEventListener("input", () => { c[key] = +control.value; update(); });
+      const slider = (label, key, min, max, get, put) => {
+        const control = el("input", { type: "range", min, max, value: Math.round(get()) });
+        control.addEventListener("input", () => { put(+control.value); commit(`${c.id}:${key}`); });
         row(label, control);
       };
       const levels = [["0", "Under everything"], ...under.map((s, i) => [String(i + 1), i === under.length - 1 ? "On top" : `Above ${s.name.toLowerCase()}`])];
-      select("Layer", levels.reverse(), String(c.level), v => { c.level = +v; });
-      if (c.logo) {
-        select("Side", [["front", "Front"], ["back", "Back"]], c.side, v => { c.side = v; });
-        slider("Size", "size", 12, 128);
-        slider("Height", "height", 0, 128);
+      select("Layer", levels.reverse(), String(Math.round(P.levelOf(layers, c))), v => P.setLevel(project, garment, c, +v));
+      if (logo) {
+        select("Side", [["front", "Front"], ["back", "Back"]], c.anchor.split(".")[1], v => { c.anchor = `torso.${v}`; });
+        slider("Size", "size", 12, 128, () => c.scale * FACE, v => { c.scale = v / FACE; });
+        slider("Height", "height", 0, 128, () => c.y * FACE, v => { c.y = v / FACE; });
       }
       const remove = el("button", { type: "button", textContent: "Remove" });
       remove.addEventListener("click", () => {
-        state.custom[garment].splice(state.custom[garment].indexOf(c), 1);
-        URL.revokeObjectURL(c.image.src);
+        layers.splice(layers.indexOf(c), 1);
+        const key = c.src.slice(4);
+        if (!P.SHEETS.some(s => project.sheets[s].some(l => l.src === c.src))) { delete project.images[key]; decoded.delete(key); }
         renderCustom();
-        update();
+        commit();
       });
       return el("div", { className: "item on" },
-        el("div", { className: "pick" }, el("img", { src: c.image.src, alt: "" }), el("b", { textContent: c.name }), remove), box);
+        el("div", { className: "pick" }, el("img", { src: project.images[c.src.slice(4)], alt: "" }), el("b", { textContent: c.name || "Picture" }), remove), box);
     }));
   }
 
+  const readUrl = file => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
   async function addImages(files) {
-    const garment = state.garment, errors = [];
+    const garment = view.garment, errors = [];
     for (const file of files) {
-      const image = new Image(), url = URL.createObjectURL(file);
-      image.src = url;
-      try { await image.decode(); } catch {
-        URL.revokeObjectURL(url);
-        errors.push(`${file.name} couldn't be read.`);
-        continue;
-      }
-      const logo = image.naturalWidth !== W || image.naturalHeight !== H;
-      state.custom[garment].push({ id: nextImage++, name: file.name.replace(/\.[^.]+$/, ""), image, logo,
-        level: O.topLevel(garment), side: "front", size: 64, height: 52 });
+      try {
+        const url = await readUrl(file), image = await decodeUrl(url);
+        if (!/^data:image\/(png|jpeg|webp);base64,/.test(url)) throw new Error("type");
+        let n = 1;
+        while (`img${n}` in project.images) n++;
+        project.images[`img${n}`] = url;
+        decoded.set(`img${n}`, { url, image });
+        const logo = image.width !== W || image.height !== H;
+        P.addLayer(project, garment, { kind: "image", name: file.name.replace(/\.[^.]+$/, ""), src: `img:img${n}`,
+          anchor: logo ? "torso.front" : "sheet", x: 0.5, y: logo ? 52 / FACE : 0.5, scale: logo ? 64 / FACE : 1,
+          rot: 0, mirror: false, blend: "normal", opacity: 1 });
+      } catch { errors.push(`${file.name} couldn't be read.`); }
     }
     say(errors.join(" "));
     renderCustom();
-    update();
+    commit();
   }
 
   // ---- Saving files -------------------------------------------------------------------------------------
@@ -287,44 +360,40 @@
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
 
+  function canvasOf(data, width, height) {
+    const canvas = newCanvas(width, height);
+    canvas.getContext("2d").putImageData(new ImageData(data, width, height), 0, 0);
+    return canvas;
+  }
+
   async function downloadGarment(garment) {
     render();
-    if (!O.stack(state, garment).length) return say(`There's nothing on the ${garment} to save.`);
+    if (C.isBlank(sheets[garment])) return say(`There's nothing on the ${garment} to save.`);
     saveBlob(await pngBlob(composite[garment]), `${garment}.png`);
     say(`Saved ${garment}.png (585×559).`);
   }
 
   // A classic T-shirt is one square picture on the chest: the front graphics and logos, without the fabric.
   async function downloadTshirt() {
-    const art = O.stack(state, "shirt").filter(e => (e.item ? !!e.item.draw : e.custom.logo));
-    const sheet = newCanvas(), ctx = sheet.getContext("2d");
-    for (const entry of art) drawEntry(ctx, entry);
-    const [x, y, w, h] = RECTS.torso.front;
-    if (!ctx.getImageData(x, y, w, h).data.some((v, i) => i % 4 === 3 && v))
-      return say("Add chest text, an emblem or a logo to the front first: that's what goes on a T-shirt.");
-    const out = newCanvas(512, 512), octx = out.getContext("2d");
-    octx.imageSmoothingQuality = "high";
-    // Text and emblems are redrawn at 4× so they stay sharp.
-    octx.setTransform(4, 0, 0, 4, -x * 4, -y * 4);
-    for (const entry of art) {
-      if (entry.item) entry.item.draw(octx, makeKit(O.params(state, entry.item), state.shading));
-      else drawLogo(octx, entry.custom);
-    }
-    saveBlob(await pngBlob(out), "tshirt.png");
+    render();
+    if (C.isBlank(sheets.tshirt)) return say("Add chest text, an emblem or a logo to the front first: that's what goes on a T-shirt.");
+    saveBlob(await pngBlob(canvasOf(sheets.tshirt, C.TSHIRT, C.TSHIRT)), "tshirt.png");
     say("Saved tshirt.png (512×512).");
   }
 
+  // Each picture or garment on the current sheet, painted alone.
   async function downloadLayers() {
-    const garment = state.garment, entries = O.stack(state, garment);
-    if (!entries.length) return say(`There's nothing on the ${garment} to save.`);
-    const canvas = newCanvas(), ctx = canvas.getContext("2d"), files = [];
-    for (const [i, entry] of entries.entries()) {
-      ctx.clearRect(0, 0, W, H);
-      drawEntry(ctx, entry);
-      const name = (entry.item?.name || entry.custom.name).replace(/[<>:"/\\|?*]/g, "_").trim();
-      const data = new Uint8Array(await (await pngBlob(canvas)).arrayBuffer());
-      files.push({ name: `${String(i + 1).padStart(2, "0")} ${name}.png`, data });
+    const garment = view.garment, layers = project.sheets[garment].filter(l => l.kind === "garment" || l.kind === "image");
+    const lone = C.create(), files = [];
+    for (const layer of layers) {
+      const one = { ...project, sheets: { shirt: [], pants: [], tshirt: [] } };
+      one.sheets[garment] = [{ ...layer, hidden: false }];
+      const data = lone.render(one, pictures(), hooks)[garment];
+      if (C.isBlank(data)) continue;
+      const name = (layer.kind === "garment" ? O.byId.get(layer.item).name : layer.name || "Picture").replace(/[<>:"/\\|?*]/g, "_").trim();
+      files.push({ name: `${String(files.length + 1).padStart(2, "0")} ${name}.png`, data: new Uint8Array(await (await pngBlob(canvasOf(data, W, H))).arrayBuffer()) });
     }
+    if (!files.length) return say(`There's nothing on the ${garment} to save.`);
     saveBlob(new Blob(zip(files), { type: "application/zip" }), `${garment} layers.zip`);
     say(`Saved ${files.length} layer${files.length === 1 ? "" : "s"}.`);
   }
@@ -335,10 +404,48 @@
   $("dl-tshirt").addEventListener("click", guard(downloadTshirt));
   $("dl-layers").addEventListener("click", guard(downloadLayers));
 
+  // The project file: everything, pictures included.
+  $("save-project").addEventListener("click", () => {
+    saveBlob(new Blob([P.toJSON(project)], { type: "application/json" }), "clothing.rcg.json");
+    say("Saved clothing.rcg.json. Open it later with Open project.");
+  });
+  $("open-project").addEventListener("click", () => $("open-file").click());
+  $("open-file").addEventListener("change", async e => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const opened = P.fromJSON(await file.text());
+      project = opened;
+      await syncImages();
+      history.push(project);
+      $("shading").checked = project.shading !== false;
+      markSkin();
+      renderWardrobe();
+      updateHistoryButtons();
+      update();
+      autosave();
+      say(`Opened ${file.name}.`);
+    } catch (err) { say(err instanceof P.ProjectError ? `${file.name} isn't a good project file: ${err.message}` : `${file.name} couldn't be opened.`); }
+  });
+
   // ---- Controls -----------------------------------------------------------------------------------------
 
+  $("undo").addEventListener("click", undo);
+  $("redo").addEventListener("click", redo);
+  document.addEventListener("keydown", e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    // Inside a text box, Ctrl+Z belongs to the box.
+    if (e.target.matches?.("textarea, input[type=text]")) return;
+    const key = e.key.toLowerCase();
+    if (key === "z" && !e.shiftKey) undo();
+    else if (key === "y" || (key === "z" && e.shiftKey)) redo();
+    else return;
+    e.preventDefault();
+  });
+
   all("[data-garment]").forEach(b => b.addEventListener("click", () => {
-    state.garment = b.dataset.garment;
+    view.garment = b.dataset.garment;
     renderWardrobe();
     update();
   }));
@@ -349,32 +456,35 @@
   }));
   all("[data-yaw]").forEach(b => b.addEventListener("click", () => { view.yaw = +b.dataset.yaw; drawView(); }));
   $("guides").addEventListener("change", e => { view.guides = e.target.checked; drawView(); });
-  $("shading").addEventListener("change", e => { state.shading = e.target.checked; update(); });
+  $("shading").addEventListener("change", e => { project.shading = e.target.checked; commit(); });
 
   const redress = change => () => {
     change();
     say("");
     renderWardrobe();
-    update();
+    commit();
   };
-  $("randomize").addEventListener("click", redress(() => O.randomize(state)));
-  $("clear").addEventListener("click", redress(() => O.clear(state, state.garment)));
+  $("randomize").addEventListener("click", redress(() => {
+    const outfit = O.create();
+    O.randomize(outfit);
+    P.fromState({ ...outfit, skin: project.skin, shading: project.shading !== false }, project);
+  }));
+  $("clear").addEventListener("click", redress(() => P.replaceGarments(project, view.garment, [])));
   $("reset").addEventListener("click", redress(() => {
-    const fresh = O.create();
-    Object.assign(state, { params: fresh.params, on: fresh.on, skin: fresh.skin, shading: fresh.shading });
+    P.fromState(O.create(), project);
     $("shading").checked = true;
     markSkin();
   }));
   $("add-image").addEventListener("click", () => $("file").click());
   $("file").addEventListener("change", e => { addImages([...e.target.files]); e.target.value = ""; });
 
-  const markSkin = () => all("#skins button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.skin === state.skin)));
+  const markSkin = () => all("#skins button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.skin === project.skin)));
   $("skins").replaceChildren(...SKINS.map(skin => {
     const button = el("button", { type: "button", title: `Skin ${skin}` });
     button.setAttribute("aria-label", `Skin ${skin}`);
     button.dataset.skin = skin;
     button.style.setProperty("--swatch", skin);
-    button.addEventListener("click", () => { state.skin = skin; markSkin(); update(); });
+    button.addEventListener("click", () => { project.skin = skin; markSkin(); commit(); });
     return button;
   }));
 
@@ -404,8 +514,13 @@
   });
   new ResizeObserver(() => { if (view.kind === "model") drawView(); }).observe($("model-box"));
 
-  $("shading").checked = state.shading;
-  markSkin();
-  renderWardrobe();
-  render();
+  (async function start() {
+    await syncImages();
+    history = RCG.history.create(project);
+    $("shading").checked = project.shading !== false;
+    markSkin();
+    renderWardrobe();
+    updateHistoryButtons();
+    render();
+  })();
 })(globalThis.RCG);

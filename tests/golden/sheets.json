@@ -1,0 +1,173 @@
+{
+ "note": "SHA-256 of 585x559 RGBA sheets, shading on. Canvas-drawn items (text, number, emblem) are not included.",
+ "alone": {
+  "tee": "823220b24f2cd0e90a7591b05554b49c40c9e4509e2264405726c113f6562da5",
+  "longsleeve": "f1426b6a1cd669ee137e669ebd8af45448887c9192301993ff78b8f96d8ea18f",
+  "tank": "2607f5c926cf48039763c0f7a986b82c0f981fc8e8f757245722b636b7a20dab",
+  "buttonup": "c747b725709acdae7d9a1c136b93b04f091a6ce65222f6a719a0e63ea020195d",
+  "polo": "d59979363f61137ba7e557785015731241a44a9b97e71249ab5d0bedb04fadf1",
+  "turtleneck": "c1952bd2d06192eeef6f609e5276fc457f473ce827056db8e62838d15d28fe9f",
+  "sweater": "2cf27067746fa952f53c72075a42f0c3cde85763809856f3e2e82c75727e99d4",
+  "hoodie": "4bcad8777aa4eeac2356b6403466423c21fa8bdc53c420917a6318f966fe66a1",
+  "zipjacket": "f2e900408f95a8c2e41d6e3481795992f0e5aa0cd8f0e239b4376bf70ff11826",
+  "bomber": "0f2ffa2af7816d85c5307962eab77e387c62769a1016dd3901ba8af4bb1552ff",
+  "blazer": "94b800d2c4882fa0283a10eba66419b20a1899b965305b6abefbcb8d6bd6b795",
+  "varsity": "493fa10b31816629e8734891d911a5f8470334e8b30d5add98dd0e845a15583f",
+  "vest": "f67adfba9b9df4fd16a938c94b452bb7a42a431c9f3c0b750c6066ef0ce6e400",
+  "sleevestripes": "15ea9da1899bef091714c417b042b04b705482e09f91a425e8fe741ad674b246",
+  "gloves": "ea3bdd2d16e33341117d9b08fed946796d48ead05839189f8aa80f7f19102f98",
+  "fingerless": "da81a12a5acf1e0c559b20b5769ba9047a8cb4270905effe2561bd7083d854e7",
+  "watch": "5b8ac6e4cc723260370978ba42169b54a28d8c92b900663b818ad7d2d1fe6af6",
+  "tie": "ddd993d727b966ea88c9e50ff77ecdcc1b3ed9f72069720472e4420846957126",
+  "necklace": "ce2e561c175045ee58e599d804096c0ea8ddecf4f51da7e881a2a1206fdef596",
+  "scarf": "85790d256088bff563b8467afebd2a8832975d6d5539c386b69c15c2f2cac959",
+  "backpack": "b80d2819dc33c84a16ebbad1121a9452bafa41ce57688a74f24adda76cb9f92c",
+  "suspenders": "da2ae59769764db7fddfe2b06209d02a80b9b47286442b91f48d06f79e7270c8",
+  "crewsocks": "b194feb02c245bedb32987ad8851a3597de3844e2805cac2461be04bb86b0759",
+  "kneesocks": "29cd19b8084cc500ef20d53c5add46334b28e364af5401c0e730a8dcaf279691",
+  "jeans": "a959a4ce296282e1d0503a387199b243ff06e56a6875f2b114ff8a4389809b49",
+  "slacks": "472e2db01923fa66c32064a5e7f55362fa7a7046b240fc74d1e6fae4d8b7eab3",
+  "cargo": "580aa4f9fe5080e8aee1553ef86f8aa2dc04207bf5402ab07b6ef581cd35749f",
+  "joggers": "7a12d14eae1b53164a294be02e4e5c2638df59ce2f8ed32b89d43e431e420cb9",
+  "shorts": "3d978c7b018687129b658425d1c383f065288deb72166cf7bf7895899634853b",
+  "skirt": "261cf4c0fcf50ed3b2b0493b94300a86c3d28874ff6fbf0bbcdd47b81e3ceb92",
+  "sneakers": "16705b9e2adf5e82e045e9689465ee13a34ba00365a139f07235347d8b8ba51a",
+  "hightops": "b78610598c8853cb1bab1d2144a6446d7ac0aff4b8ca74a8a443b8aeb45776b1",
+  "boots": "31e816ce28031d205d28522a0436fb47095795d2905768f6fa7b28b36db1c063",
+  "dressshoes": "e068eb972ed43bf5a5638ffdd62085ef9aecec9aec9a7ddc02a13b4dab39a4b3",
+  "belt": "9bf090f1a8c6b600efd31aed5493ffc7ceee6dc8b6ac475c71b79eb8ed134781",
+  "kneepads": "42622ccc4408c9a0212d7f994332c1923ca6c24a79bc3a562477ac624cb5c793",
+  "pouch": "532337ee60c634a8a8ecd92625716a34b5ee27384fe16ee6401a2b71fcd2dcd8",
+  "pocketchain": "963bad9931a3b4dad23560e16c64d6a52ae185f9afa0d16f8491a63015b68088"
+ },
+ "random": [
+  {
+   "seed": 11,
+   "outfit": {
+    "garment": "shirt",
+    "skin": "#d9a47e",
+    "shading": true,
+    "params": {
+     "longsleeve": {
+      "color": "#2d4a6b",
+      "color2": "#3f6391"
+     },
+     "buttonup": {
+      "color": "#4a5a3a",
+      "color2": "#3f6391"
+     },
+     "shorts": {
+      "color": "#2a2c31",
+      "color2": "#7b2d35"
+     },
+     "hightops": {
+      "color": "#2d4a6b",
+      "color2": "#2a2c31"
+     }
+    },
+    "on": {
+     "shirt": [
+      "longsleeve",
+      "buttonup"
+     ],
+     "pants": [
+      "shorts",
+      "hightops"
+     ]
+    }
+   },
+   "shirt": "71df3661f96495fefdce14b2d6937803a8f777ab6f953a0fd2a7eca3d8d4d7ee",
+   "pants": "753db321a283db3d093843ba7a336953d0ea89f60fd998d609f63b287d9081ea"
+  },
+  {
+   "seed": 22,
+   "outfit": {
+    "garment": "shirt",
+    "skin": "#d9a47e",
+    "shading": true,
+    "params": {
+     "tee": {
+      "color": "#7b2d35",
+      "color2": "#14151a"
+     },
+     "varsity": {
+      "color": "#5b3f8c",
+      "color2": "#f1f1ee",
+      "pattern": "Stripes"
+     },
+     "number": {
+      "color": "#2a2c31",
+      "color2": "#2d4a6b"
+     },
+     "joggers": {
+      "color": "#5b3f8c",
+      "color2": "#c9c9c4"
+     },
+     "sneakers": {
+      "color": "#f1f1ee",
+      "color2": "#3f6391"
+     },
+     "kneepads": {
+      "color": "#c96a9c",
+      "color2": "#c9c9c4"
+     }
+    },
+    "on": {
+     "shirt": [
+      "tee",
+      "varsity",
+      "number",
+      "necklace"
+     ],
+     "pants": [
+      "joggers",
+      "sneakers",
+      "kneepads"
+     ]
+    }
+   },
+   "shirt": "5944478e8b0dbb432f4ecba4d83017d5956860637a576a314a8a5252531bd194",
+   "pants": "a6a7d4cc8c0c1f2e231cac4c0a1a9bcad96eaf26fbe80878819bd406ada4305a"
+  },
+  {
+   "seed": 33,
+   "outfit": {
+    "garment": "shirt",
+    "skin": "#d9a47e",
+    "shading": true,
+    "params": {
+     "tank": {
+      "color": "#3f6391",
+      "color2": "#f1f1ee"
+     },
+     "blazer": {
+      "color": "#c96a9c",
+      "color2": "#6b6f78"
+     },
+     "backpack": {
+      "color": "#73502f",
+      "color2": "#2d4a6b"
+     },
+     "kneesocks": {
+      "color": "#2d4a6b",
+      "color2": "#4a5a3a"
+     }
+    },
+    "on": {
+     "shirt": [
+      "tank",
+      "blazer",
+      "backpack"
+     ],
+     "pants": [
+      "jeans",
+      "dressshoes",
+      "kneesocks"
+     ]
+    }
+   },
+   "shirt": "fbd9370550175daab752b21c7fcf79da2d3bd57f8acddf2d2e16a0bca49c2465",
+   "pants": "5c0e455d7062346406270da7c1f33286c69ffefbf10b0feff117f7c549a3d225"
+  }
+ ]
+}
