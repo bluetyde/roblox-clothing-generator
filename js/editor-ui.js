@@ -11,7 +11,9 @@
   const KIND_NAMES = { garment: "Garment", image: "Picture", fill: "Fill", text: "Text", paint: "Paint", detail: "Detail", shade: "Shade" };
   const HANDLE = 9, TURN_HANDLE = 18;   // pointer reach and the turn handle's distance, in screen pixels
 
-  /** api: { project(), commit(group), update(), say(text), el, garment(), pictures(), composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
+  const paletteCache = new WeakMap();   // decoded picture -> its colours, found once
+
+  /** api: { project(), commit(group), update(), say(text), save(blob, name), el, garment(), pictures(), composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
   function create(api) {
     const { el } = api, $ = id => document.getElementById(id);
     const state = { tool: "move", selected: null, drag: null, sym: false };
@@ -172,9 +174,158 @@
         clear.addEventListener("click", () => { layer.strokes = []; api.commit(); renderInspector(); });
         form.append(el("span"), clear);
       }
+      if (layer.kind === "image" && RCG.codes) codeControls();
+      if (layer.kind === "image" && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) baseControls();
       slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
       select2("Blend", P.BLENDS.map(b => [b, b]), layer.blend || "normal", v => { layer.blend = v; });
       box.replaceChildren(form);
+
+      // Base colour (js/codes.js applyBase): fills the inside of the template faces under a 585x559 picture.
+      function baseControls() {
+        const image = api.pictures()[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+        if (!image || !RCG.codes.baseFits(image)) return;
+        const on = row("Base colour", el("input", { type: "checkbox", checked: !!layer.base, title: "Fill the inside" }));
+        const pick = row("Fill the inside", el("input", { type: "color", value: layer.base || "#ffffff", disabled: !layer.base }));
+        on.addEventListener("change", () => {
+          if (on.checked) layer.base = pick.value; else delete layer.base;
+          api.commit(); renderInspector();
+        });
+        pick.addEventListener("input", () => { if (!layer.base) return; layer.base = pick.value; api.commit(group("base")); });
+      }
+
+      // Colour codes (js/codes.js): which sheet this picture uses, and what each of its colours stands for.
+      // Every edit writes to project.codeSheets and goes through api.commit(), so undo works.
+      function codeControls() {
+        const K = RCG.codes, project = api.project(), sheets = project.codeSheets || {};
+        const image = api.pictures()[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+        const sheet = layer.codes ? sheets[layer.codes] : null;
+        const isHex = v => /^#[0-9a-f]{6}$/i.test(v);
+        const pick = row("Colour codes", el("select", {}, el("option", { value: "", textContent: "none" }),
+          ...Object.entries(sheets).map(([id, s]) => el("option", { value: id, textContent: s.name || id })),
+          el("option", { value: "__new", textContent: "New sheet from this picture" })));
+        pick.value = sheet ? layer.codes : "";
+        pick.addEventListener("change", () => {
+          if (pick.value === "__new") {
+            if (!image) { api.say("This picture is not loaded, so its colours are not known yet."); return renderInspector(); }
+            let n = 1;
+            while (project.codeSheets && `cs${n}` in project.codeSheets) n++;
+            (project.codeSheets ||= {})[`cs${n}`] = { name: layer.name || `Colour codes ${n}`, tolerance: 0, others: "keep",
+              codes: infoOf(image).colors.map(c => ({ color: c.color, to: "keep", opacity: 1 })) };
+            layer.codes = `cs${n}`;
+          } else if (pick.value) layer.codes = pick.value;
+          else delete layer.codes;
+          api.commit();
+          renderInspector();
+        });
+        if (layer.codes && !sheet) form.append(el("span"), el("span", { className: "note", textContent: `The sheet "${layer.codes}" is not in this project, so the picture is drawn as it is.` }));
+
+        const file = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+        const exportButton = el("button", { type: "button", textContent: "Export sheet", title: "Save this colour code sheet as a .json file", disabled: !sheet });
+        exportButton.addEventListener("click", () => {
+          const out = { format: "rcg-code-sheet", version: 1, name: sheet.name || layer.codes, tolerance: sheet.tolerance ?? 0, others: sheet.others || "keep", codes: sheet.codes };
+          api.save(new Blob([JSON.stringify(out, null, 1) + "\n"], { type: "application/json" }), `${(out.name || "codes").replace(/[<>:"/\\|?*]/g, "_").trim() || "codes"}.codes.json`);
+        });
+        const importButton = el("button", { type: "button", textContent: "Import sheet", title: "Add a colour code sheet from a .json file and use it for this picture", disabled: locked });
+        importButton.addEventListener("click", () => file.click());
+        file.addEventListener("change", async () => {
+          const chosen = file.files[0];
+          file.value = "";
+          if (!chosen) return;
+          try {
+            const data = JSON.parse(await chosen.text());
+            if (!data || data.format !== "rcg-code-sheet") throw new Error('it is not a colour code sheet (format must be "rcg-code-sheet")');
+            if (data.version !== 1) throw new Error(`version ${data.version} is not one this page understands (1)`);
+            const added = { name: typeof data.name === "string" && data.name ? data.name.slice(0, 60) : chosen.name.replace(/\.[^.]+$/, "").slice(0, 60), tolerance: data.tolerance ?? 0, others: data.others ?? "keep", codes: data.codes };
+            const problems = [];
+            K.validate({ codeSheets: { sheet: added }, sheets: {} }, (path, message) => problems.push(`${path.replace(/^codeSheets\.sheet\.?/, "")}: ${message}`));
+            if (problems.length) throw new Error(problems.slice(0, 3).join("; "));
+            let n = 1;
+            while (project.codeSheets && `cs${n}` in project.codeSheets) n++;
+            (project.codeSheets ||= {})[`cs${n}`] = added;
+            layer.codes = `cs${n}`;
+            api.commit();
+            renderInspector();
+          } catch (e) { api.say(`${chosen.name} is not a good colour code sheet: ${e.message}.`); }
+        });
+        form.append(el("span"), el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, exportButton, importButton, file));
+        if (!sheet) return;
+
+        const text = row("Sheet name", el("input", { type: "text", value: sheet.name || "", maxLength: 60 }));
+        text.addEventListener("input", () => { sheet.name = text.value; api.commit(group("sheetname")); });
+        text.addEventListener("change", renderInspector);
+        const tolerance = row("Tolerance", el("input", { type: "number", min: 0, max: K.MAX_TOLERANCE, step: 1, value: sheet.tolerance ?? 0, title: `How far a colour may be from a code colour, on each of red, green and blue (0 to ${K.MAX_TOLERANCE}). 0 is an exact match.` }));
+        tolerance.addEventListener("input", () => {
+          if (tolerance.value === "") return;
+          sheet.tolerance = Math.max(0, Math.min(K.MAX_TOLERANCE, Math.round(+tolerance.value) || 0));
+          api.commit(group("tolerance"));
+        });
+        tolerance.addEventListener("change", renderInspector);
+        select2("Other colours", [["keep", "keep as they are"], ["hide", "hide (make clear)"]], sheet.others || "keep", v => { sheet.others = v; });
+        if (!image) return void form.append(el("span"), el("span", { className: "note", textContent: "This picture is not loaded yet." }));
+
+        // One row per colour of this picture.
+        const info = infoOf(image), cell = (...kids) => el("td", { style: "padding:2px 4px;vertical-align:middle" }, ...kids);
+        const entryOf = color => sheet.codes.find(c => String(c.color).toLowerCase() === color);
+        const table = el("table", { style: "width:100%;border-collapse:collapse;font-size:12px" },
+          el("tr", {}, ...["", "Colour", "Pixels", "Becomes", "%", ""].map(t => el("th", { textContent: t, style: "text-align:left;padding:2px 4px;font-weight:600" }))));
+        for (const { color, count } of info.colors) {
+          const entry = entryOf(color), near = !entry && K.find(sheet, color);
+          const swatch = el("span", { title: color, style: `display:inline-block;width:18px;height:18px;border:1px solid #888;border-radius:3px;vertical-align:middle;background:${color}` });
+          const becomes = el("select", { ariaLabel: `What ${color} becomes`, disabled: locked }, ...[["", near ? `matched by ${near}` : "not coded"], ["keep", "keep"], ["black", "black"], ["white", "white"], ["colour", "colour"], ["hide", "hide"]]
+            .map(([v, t]) => el("option", { value: v, textContent: t })));
+          becomes.value = entry ? (isHex(entry.to) ? "colour" : entry.to) : "";
+          const opacity = el("input", { type: "number", min: 0, max: 100, step: 1, value: Math.round((entry?.opacity ?? 1) * 100), style: "width:56px", ariaLabel: `Opacity of ${color}`,
+            disabled: locked || !entry || entry.to === "keep" || entry.to === "hide" });
+          const to = el("input", { type: "color", value: entry && isHex(entry.to) ? entry.to : "#ffffff", style: "width:36px;height:24px;padding:0", ariaLabel: `Colour for ${color}`, disabled: locked, hidden: !(entry && isHex(entry.to)) });
+          becomes.addEventListener("change", () => {
+            let code = entryOf(color);
+            if (becomes.value === "") sheet.codes.splice(sheet.codes.indexOf(code), 1);
+            else {
+              if (!code) sheet.codes.push(code = { color, to: "keep", opacity: 1 });
+              code.to = becomes.value === "colour" ? (isHex(code.to) ? code.to : "#ffffff") : becomes.value;
+            }
+            api.commit();
+            renderInspector();
+          });
+          opacity.addEventListener("input", () => {
+            const code = entryOf(color);
+            if (!code || opacity.value === "") return;
+            code.opacity = Math.max(0, Math.min(100, Math.round(+opacity.value) || 0)) / 100;
+            api.commit(group(`op${color}`));
+          });
+          to.addEventListener("input", () => { const code = entryOf(color); if (code) { code.to = to.value; api.commit(group(`to${color}`)); } });
+          table.append(el("tr", {}, cell(swatch), cell(el("code", { textContent: color })), cell(el("span", { textContent: count.toLocaleString("en-US") })), cell(becomes), cell(opacity), cell(to)));
+        }
+        const wrap = el("div", { style: "grid-column:1 / -1;overflow-x:auto" }, table);
+        if (info.total > 64) wrap.prepend(el("p", { className: "note", textContent: `This picture has ${info.total.toLocaleString("en-US")} colours, so it is probably not colour coded. The table lists only the 64 most common.` }));
+        else if (!info.total) wrap.prepend(el("p", { className: "note", textContent: "This picture has no visible pixels." }));
+        form.append(wrap);
+
+        // Codes of the sheet that this picture does not use: kept, and listed so they are not lost.
+        const extra = sheet.codes.filter(c => !info.present.has(String(c.color).toLowerCase()));
+        if (extra.length) {
+          const list = el("ul", { style: "margin:4px 0 0;padding:0;list-style:none;font-size:12px" });
+          for (const code of extra) {
+            const remove = el("button", { type: "button", textContent: "Remove", disabled: locked, title: "Take this code out of the sheet" });
+            remove.addEventListener("click", () => { sheet.codes.splice(sheet.codes.indexOf(code), 1); api.commit(); renderInspector(); });
+            const what = code.to === "black" || code.to === "white" || isHex(code.to) ? `${code.to} at ${Math.round((code.opacity ?? 1) * 100)}%` : code.to;
+            list.append(el("li", { style: "display:flex;gap:6px;align-items:center;margin:2px 0" },
+              el("span", { title: code.color, style: `display:inline-block;width:14px;height:14px;border:1px solid #888;border-radius:3px;background:${code.color}` }),
+              el("code", { textContent: code.color }), el("span", { textContent: `becomes ${what}` }), remove));
+          }
+          form.append(el("div", { style: "grid-column:1 / -1" }, el("p", { className: "note", textContent: "In the sheet, but not in this picture:" }), list));
+        }
+      }
+    }
+
+    // The colours of a decoded picture, most common first, found once per picture.
+    function infoOf(image) {
+      let info = paletteCache.get(image);
+      if (!info) {
+        const all = RCG.codes.palette(image, Infinity);
+        paletteCache.set(image, info = { colors: all.colors.slice(0, 64), total: all.total, present: new Set(all.colors.map(c => c.color)) });
+      }
+      return info;
     }
 
     function render() {

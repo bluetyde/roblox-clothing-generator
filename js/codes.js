@@ -1,0 +1,186 @@
+// Colour code sheets: turn the flat colours of a "colour coded" picture into overlays. No DOM here.
+//
+// A colour coded asset paints each overlay (stitching, a highlight, shading) in one flat code colour. A code
+// sheet says what each code colour stands for: black or white at some opacity, another colour, clear, or
+// unchanged. The sheet is plain data in `project.codeSheets[id]`, and an image layer picks one with `codes: id`.
+//
+//   sheet = { name, tolerance: 0..32, others: "keep" | "hide", codes: [{ color: "#rrggbb", to, opacity }] }
+//   to: "black" | "white" | "#rrggbb" | "hide" | "keep"        opacity: 0 to 1
+//
+// Per source pixel: alpha 0 stays clear. Otherwise the first code whose colour is within `tolerance` on every
+// channel wins. black, white and #rrggbb give that colour with alpha = round(opacity * source alpha); hide
+// gives clear; keep leaves the pixel as it is. When no code matches, `others` decides (keep it or make it clear).
+//
+//   RCG.codes.apply(image, sheet, hidden?)  -> a new { width, height, data }; `hidden` (a Uint8Array, one byte per
+//                                      pixel) is set to 1 where a code or `others: "hide"` cleared a drawn pixel
+//   RCG.codes.applyBase(image, base, mask, hidden?) -> the picture with the base colour under it, inside `mask`
+//   RCG.codes.faceMask(sheet)          -> 1 where the template has a face (sheet "shirt" or "pants"), else 0
+//   RCG.codes.baseFits(image)          -> true when a base colour can apply (the picture is 585x559)
+//   RCG.codes.palette(image, limit)    -> { colors: [{ color, count }], total, more }
+//   RCG.codes.unmapped(image, sheet)   -> [{ color, count }]: colours no code matches
+//   RCG.codes.signature(sheet)         -> text that changes when the sheet's meaning changes
+//   RCG.codes.validate(project, bad)   -> calls bad(path, message) for each problem
+(function (RCG) {
+  "use strict";
+
+  const TARGETS = ["black", "white", "hide", "keep"];
+  const OTHERS = ["keep", "hide"];
+  const MAX_TOLERANCE = 32;
+  const isHex = v => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+  const isNum = v => typeof v === "number" && Number.isFinite(v);
+  const hex = (r, g, b) => "#" + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
+  const rgbOf = color => [parseInt(color.slice(1, 3), 16), parseInt(color.slice(3, 5), 16), parseInt(color.slice(5, 7), 16)];
+
+  // The sheet as the maths needs it: numbers for colours, defaults filled in, codes that are not usable left out.
+  function compile(sheet) {
+    const tolerance = Math.max(0, Math.min(MAX_TOLERANCE, Math.floor(Number(sheet?.tolerance) || 0)));
+    const codes = [];
+    for (const code of sheet?.codes || []) {
+      if (!code || !isHex(code.color)) continue;
+      const to = typeof code.to === "string" ? code.to.toLowerCase() : "keep";
+      if (!TARGETS.includes(to) && !isHex(to)) continue;
+      const opacity = isNum(code.opacity) ? Math.max(0, Math.min(1, code.opacity)) : 1;
+      codes.push({ at: rgbOf(code.color), to, opacity, rgb: to === "black" ? [0, 0, 0] : to === "white" ? [255, 255, 255] : isHex(to) ? rgbOf(to) : null });
+    }
+    return { tolerance, hide: sheet?.others === "hide", codes };
+  }
+
+  // The first code within tolerance of (r, g, b), or null.
+  function match(c, r, g, b) {
+    for (const code of c.codes) {
+      const [cr, cg, cb] = code.at;
+      if (Math.abs(r - cr) <= c.tolerance && Math.abs(g - cg) <= c.tolerance && Math.abs(b - cb) <= c.tolerance) return code;
+    }
+    return null;
+  }
+
+  /** A new picture: `image` with every code colour replaced as `sheet` says. The input is not changed. */
+  function apply(image, sheet, hidden = null) {
+    const { width, height, data } = image, c = compile(sheet), out = new Uint8ClampedArray(data.length);
+    const seen = new Map();   // rgb -> the code that wins for it (or null): flat pictures repeat colours
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (!a) continue;
+      const r = data[i], g = data[i + 1], b = data[i + 2], key = (r << 16) | (g << 8) | b;
+      let code = seen.get(key);
+      if (code === undefined) seen.set(key, code = match(c, r, g, b));
+      if (!code) {
+        if (!c.hide) { out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = a; }
+        else if (hidden) hidden[i >> 2] = 1;
+      } else if (code.to === "keep") { out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = a; }
+      else if (code.to !== "hide") {
+        out[i] = code.rgb[0]; out[i + 1] = code.rgb[1]; out[i + 2] = code.rgb[2];
+        out[i + 3] = Math.round(code.opacity * a);
+      } else if (hidden) hidden[i >> 2] = 1;
+    }
+    return { width, height, data: out };
+  }
+
+  // A base colour needs a picture the size of the template, so its pixels line up with the template's faces.
+  const baseFits = image => !!image && image.width === RCG.template.W && image.height === RCG.template.H;
+
+  const masks = {};
+  /** 1 where the template has a face of the sheet ("shirt" or "pants"), else 0. Do not change the result. */
+  function faceMask(sheet) {
+    if (masks[sheet]) return masks[sheet];
+    const { W, H, RECTS, PARTS } = RCG.template, m = masks[sheet] = new Uint8Array(W * H);
+    for (const part of PARTS[sheet])
+      for (const [x, y, w, h] of Object.values(RECTS[part]))
+        for (let j = y; j < y + h; j++) m.fill(1, j * W + x, j * W + x + w);
+    return m;
+  }
+
+  /**
+   * A new picture: inside `mask`, `base` ("#rrggbb") opaque with the picture over it; a pixel that `hidden` marks
+   * stays clear. Outside `mask` the picture is unchanged. The input is not changed.
+   */
+  function applyBase(image, base, mask, hidden = null) {
+    const { width, height, data } = image, out = new Uint8ClampedArray(data), [br, bg, bb] = rgbOf(base);
+    for (let p = 0, i = 0; p < width * height; p++, i += 4) {
+      if (!mask[p] || (hidden && hidden[p])) continue;
+      const a = data[i + 3];
+      if (a === 255) continue;
+      const t = a / 255;
+      out[i] = data[i] * t + br * (1 - t); out[i + 1] = data[i + 1] * t + bg * (1 - t); out[i + 2] = data[i + 2] * t + bb * (1 - t);
+      out[i + 3] = 255;
+    }
+    return { width, height, data: out };
+  }
+
+  // Every colour of the picture with alpha above 0, as Map(rgb int -> pixel count).
+  function counts(image) {
+    const { data } = image, map = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i + 3]) continue;
+      const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }
+  const listOf = map => [...map].map(([key, count]) => ({ color: hex(key >> 16, (key >> 8) & 255, key & 255), count }))
+    .sort((p, q) => q.count - p.count || (p.color < q.color ? -1 : 1));
+
+  /** The colours of a picture, most common first (pixels with alpha 0 are not counted). `more` is how many colours are left out of the list. */
+  function palette(image, limit = 64) {
+    const all = listOf(counts(image)), colors = all.slice(0, limit);
+    return { colors, total: all.length, more: all.length - colors.length };
+  }
+
+  /** The colours of a picture that no code in the sheet matches, most common first. */
+  function unmapped(image, sheet) {
+    const c = compile(sheet), map = counts(image);
+    for (const key of [...map.keys()]) if (match(c, key >> 16, (key >> 8) & 255, key & 255)) map.delete(key);
+    return listOf(map);
+  }
+
+  /** The code of `sheet` that wins for this colour ("#rrggbb"), or null. */
+  function find(sheet, color) {
+    const c = compile(sheet), [r, g, b] = rgbOf(color), code = match(c, r, g, b);
+    return code ? hex(...code.at) : null;
+  }
+
+  /** A text that is the same for sheets that paint the same way. Names are left out. */
+  function signature(sheet) {
+    const c = compile(sheet);
+    return JSON.stringify([c.tolerance, c.hide ? "hide" : "keep", c.codes.map(k => [hex(...k.at), k.to, k.opacity])]);
+  }
+
+  /** Check project.codeSheets and each layer's `codes`. bad(path, message) is called for every problem. */
+  function validate(project, bad) {
+    const sheets = project.codeSheets;
+    if (sheets !== undefined && (!sheets || typeof sheets !== "object" || Array.isArray(sheets))) bad("codeSheets", "must be an object of colour code sheets");
+    const known = sheets && typeof sheets === "object" && !Array.isArray(sheets) ? sheets : {};
+    for (const [id, sheet] of Object.entries(known)) {
+      const at = `codeSheets.${id}`;
+      if (!sheet || typeof sheet !== "object" || Array.isArray(sheet)) { bad(at, "a colour code sheet must be an object"); continue; }
+      if (sheet.name !== undefined && !(typeof sheet.name === "string" && sheet.name.length <= 60)) bad(`${at}.name`, "must be text of 60 characters or fewer");
+      if (sheet.tolerance !== undefined && !(Number.isInteger(sheet.tolerance) && sheet.tolerance >= 0 && sheet.tolerance <= MAX_TOLERANCE)) bad(`${at}.tolerance`, `must be a whole number from 0 to ${MAX_TOLERANCE}`);
+      if (sheet.others !== undefined && !OTHERS.includes(sheet.others)) bad(`${at}.others`, `must be ${OTHERS.map(o => `"${o}"`).join(" or ")}`);
+      if (!Array.isArray(sheet.codes)) { bad(`${at}.codes`, "must be a list of codes: { color, to, opacity }"); continue; }
+      sheet.codes.forEach((code, i) => {
+        const here = `${at}.codes[${i}]`;
+        if (!code || typeof code !== "object") return bad(here, "a code must be an object");
+        if (!isHex(code.color)) bad(`${here}.color`, "must be the code colour as #rrggbb");
+        if (!(typeof code.to === "string" && (TARGETS.includes(code.to) || isHex(code.to)))) bad(`${here}.to`, `must be ${TARGETS.join(", ")} or a colour like #2d4a6b`);
+        if (code.opacity !== undefined && !(isNum(code.opacity) && code.opacity >= 0 && code.opacity <= 1)) bad(`${here}.opacity`, "must be a number from 0 to 1");
+      });
+    }
+    for (const sheetName of Object.keys(project.sheets || {})) {
+      const layers = project.sheets[sheetName];
+      if (!Array.isArray(layers)) continue;
+      layers.forEach((layer, i) => {
+        if (layer && typeof layer === "object" && layer.base !== undefined) {
+          if (layer.kind !== "image") bad(`sheets.${sheetName}[${i}].base`, "only picture layers can have a base colour");
+          else if (!isHex(layer.base)) bad(`sheets.${sheetName}[${i}].base`, "must be a colour like #2d4a6b");
+        }
+        if (!layer || typeof layer !== "object" || layer.codes === undefined) return;
+        const at = `sheets.${sheetName}[${i}].codes`;
+        if (layer.kind !== "image") bad(at, "only picture layers can use a colour code sheet");
+        else if (typeof layer.codes !== "string") bad(at, "must be the id of a sheet in codeSheets");
+        else if (!Object.hasOwn(known, layer.codes)) bad(at, `no colour code sheet "${layer.codes}" in codeSheets${Object.keys(known).length ? "; use " + Object.keys(known).join(", ") : ""}`);
+      });
+    }
+  }
+
+  RCG.codes = { TARGETS, OTHERS, MAX_TOLERANCE, apply, applyBase, faceMask, baseFits, palette, unmapped, find, signature, validate };
+})(globalThis.RCG || (globalThis.RCG = {}));

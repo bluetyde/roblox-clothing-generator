@@ -46,7 +46,7 @@
   // The editor's panels and tools (editor-ui.js). Defined here, used by the drawing and wardrobe code below.
   const edit = RCG.editorUI.create({
     el, composer, get hooks() { return hooks; }, flat: $("flat"), model: $("model"),
-    project: () => project, commit: group => commit(group), update: () => update(), say: text => say(text), garment: () => view.garment,
+    project: () => project, commit: group => commit(group), update: () => update(), say: text => say(text), save: (blob, name) => saveBlob(blob, name), garment: () => view.garment,
     pictures: () => pictures(), refresh: () => renderWardrobe(), redraw: () => drawView(),
     pickOpts() {
       const canvas = $("model");
@@ -88,14 +88,15 @@
   function autosave() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { localStorage.setItem(SAVE_KEY, P.toJSON(project)); return; } catch { /* too big, or storage blocked */ }
+      try { localStorage.setItem(SAVE_KEY, P.toJSON(project)); savedNote = false; return; } catch { /* too big, or storage blocked */ }
       try {
         // Pictures are the big part: keep the outfit without them rather than nothing.
         const small = P.clone(project);
         small.images = {};
         for (const sheet of P.SHEETS) small.sheets[sheet] = small.sheets[sheet].filter(l => l.kind !== "image");
         localStorage.setItem(SAVE_KEY, P.toJSON(small));
-        if (!savedNote) say("Your pictures are too big to keep in this browser. Use Save project to keep them.");
+        // Said after whatever the page just said (such as "Imported 102 layers"), and only once until a save works again.
+        if (!savedNote) say(`${$("message").textContent} Your pictures are too big to keep in this browser, so a reload would lose them. Use Save project to keep them.`.trim());
         savedNote = true;
       } catch { /* storage blocked: nothing kept */ }
     }, 400);
@@ -366,6 +367,40 @@
     commit();
   }
 
+  // A layered Paint.NET file: every layer with pixels becomes a picture layer on the current sheet, in ONE commit
+  // (one undo step). The file's visible flags are kept; hidden layers can be switched on in Layers.
+  async function gunzip(bytes) {
+    if (typeof DecompressionStream !== "function") throw new Error("This browser cannot unpack Paint.NET files. Use a recent Chrome, Edge, Firefox or Safari.");
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  }
+
+  async function importPdn(file) {
+    const garment = view.garment;
+    say(`Reading ${file.name}...`);
+    try {
+      const doc = await RCG.pdn.read(new Uint8Array(await file.arrayBuffer()), { gunzip });
+      const raw = new Map();   // data URL -> the pixels it was made from, so they need no decoding
+      const encode = (rgba, width, height) => {
+        const url = canvasOf(rgba, width, height).toDataURL("image/png");
+        raw.set(url, { width, height, data: rgba });
+        return url;
+      };
+      const { images, layers, warnings } = RCG.pdn.toLayers(doc, garment, encode, { taken: project.images });
+      if (!layers.length) return say(`${file.name} has no layer with any pixels in it.`);
+      for (const [key, url] of Object.entries(images)) {
+        project.images[key] = url;
+        decoded.set(key, { url, image: raw.get(url) });
+      }
+      for (const layer of layers) P.addLayer(project, garment, layer);
+      const hidden = layers.filter(l => l.hidden).length;
+      say(`Imported ${layers.length} layer${layers.length === 1 ? "" : "s"} from ${file.name} onto the ${garment}.`
+        + (hidden ? ` ${hidden === layers.length ? "All of them are" : `${hidden} are`} hidden: switch them on in Layers.` : "")
+        + (warnings.length ? ` ${warnings.length} note${warnings.length === 1 ? "" : "s"}: ${warnings.slice(0, 2).join(" ")}` : ""));
+      renderWardrobe();
+      commit();
+    } catch (e) { say(e instanceof RCG.pdn.PdnError ? `${file.name}: ${e.message}` : `${file.name} could not be imported (${e.message}).`); }
+  }
+
   // ---- Saving files -------------------------------------------------------------------------------------
 
   const say = text => { $("message").textContent = text; };
@@ -525,6 +560,8 @@
     markSkin();
   }));
   $("add-image").addEventListener("click", () => $("file").click());
+  $("import-pdn").addEventListener("click", () => $("pdn-file").click());
+  $("pdn-file").addEventListener("change", e => { const file = e.target.files[0]; e.target.value = ""; if (file) importPdn(file); });
   $("file").addEventListener("change", e => { addImages([...e.target.files]); e.target.value = ""; });
 
   const markSkin = () => all("#skins button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.skin === project.skin)));

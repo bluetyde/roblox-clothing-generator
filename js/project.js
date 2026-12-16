@@ -1,7 +1,8 @@
 // The project file (.rcg.json), version 1: what is worn, as ordered layers per sheet. No DOM here.
 //
-// A project is plain data: { format, version, rig, skin, shading, sheets: { shirt, pants, tshirt }, images }.
-// Each sheet is a list of layers, bottom to top. Pictures live in `images` as data URLs.
+// A project is plain data: { format, version, rig, skin, shading, sheets: { shirt, pants, tshirt }, images, codeSheets? }.
+// Each sheet is a list of layers, bottom to top. Pictures live in `images` as data URLs. `codeSheets` is optional:
+// colour code sheets by id (js/codes.js), which an image layer picks with `codes: "<id>"`.
 (function (RCG) {
   "use strict";
   const O = RCG.outfit, { PATTERNS } = RCG.fabric, { RECTS, PARTS } = RCG.template;
@@ -158,6 +159,7 @@
     else for (const [key, url] of Object.entries(images))
       if (typeof url !== "string" || !/^data:image\/(png|jpeg|webp);base64,/.test(url)) bad(`images.${key}`, "must be a png, jpeg or webp data URL");
     if (!project.sheets || typeof project.sheets !== "object") return bad("sheets", "must list the layers of shirt, pants and tshirt"), errors;
+    if (RCG.codes) RCG.codes.validate(project, bad);
 
     const ids = new Set();
     for (const sheet of SHEETS) {

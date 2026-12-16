@@ -110,24 +110,38 @@
     }
     const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colour];
     if (!channels) throw new Error(`png: colour type ${colour} is not supported`);
-    if (depth !== 8) throw new Error(`png: bit depth ${depth} is not supported (only 8)`);
+    // 8 bits per sample for every colour type; 1, 2 or 4 bits (packed, several pixels per byte) for grey and palette.
+    const packed = depth === 1 || depth === 2 || depth === 4;
+    if (!(depth === 8 || (packed && (colour === 0 || colour === 3)))) throw new Error(`png: bit depth ${depth} is not supported for colour type ${colour}`);
     if (colour === 3 && !palette) throw new Error("png: palette image without PLTE");
     const joined = new Uint8Array(idat.reduce((s, p) => s + p.length, 0));
     let off = 0;
     for (const p of idat) { joined.set(p, off); off += p.length; }
-    const raw = inflate(joined), stride = width * channels;
-    if (raw.length < (stride + 1) * height) throw new Error("png: image data too short");
-    const rows = new Uint8Array(stride * height);
+    const bpp = packed ? 1 : channels, line = Math.ceil((width * channels * depth) / 8);
+    const raw = inflate(joined);
+    if (raw.length < (line + 1) * height) throw new Error("png: image data too short");
+    const lines = new Uint8Array(line * height);
     for (let y = 0; y < height; y++) {
-      const type = raw[y * (stride + 1)];
+      const type = raw[y * (line + 1)];
       if (type > 4) throw new Error(`png: bad filter type ${type}`);
-      for (let i = 0; i < stride; i++) {
-        const x = raw[y * (stride + 1) + 1 + i], o = y * stride + i;
-        const left = i >= channels ? rows[o - channels] : 0, above = y ? rows[o - stride] : 0, corner = y && i >= channels ? rows[o - stride - channels] : 0;
+      for (let i = 0; i < line; i++) {
+        const x = raw[y * (line + 1) + 1 + i], o = y * line + i;
+        const left = i >= bpp ? lines[o - bpp] : 0, above = y ? lines[o - line] : 0, corner = y && i >= bpp ? lines[o - line - bpp] : 0;
         const p = type === 1 ? left : type === 2 ? above : type === 3 ? (left + above) >> 1 : type === 4 ? paeth(left, above, corner) : 0;
-        rows[o] = (x + p) & 255;
+        lines[o] = (x + p) & 255;
       }
     }
+    // Packed rows are spread to one byte per pixel (the raw sample value), so the code below sees 8-bit samples.
+    let rows = lines;
+    if (packed) {
+      rows = new Uint8Array(width * height);
+      const mask = (1 << depth) - 1;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const bit = x * depth;
+        rows[y * width + x] = (lines[y * line + (bit >> 3)] >> (8 - depth - (bit & 7))) & mask;
+      }
+    }
+    const greyScale = packed ? 255 / ((1 << depth) - 1) : 1;
     const data = new Uint8Array(width * height * 4);
     for (let i = 0, n = width * height; i < n; i++) {
       const s = i * channels, d = i * 4;
@@ -136,7 +150,7 @@
         data[d] = rows[s]; data[d + 1] = rows[s + 1]; data[d + 2] = rows[s + 2];
         data[d + 3] = trns && trns.length >= 6 && trns[1] === rows[s] && trns[3] === rows[s + 1] && trns[5] === rows[s + 2] ? 0 : 255;
       } else if (colour === 0) {
-        data[d] = data[d + 1] = data[d + 2] = rows[s];
+        data[d] = data[d + 1] = data[d + 2] = Math.round(rows[s] * greyScale);
         data[d + 3] = trns && trns.length >= 2 && trns[1] === rows[s] ? 0 : 255;
       } else if (colour === 4) {
         data[d] = data[d + 1] = data[d + 2] = rows[s]; data[d + 3] = rows[s + 1];

@@ -28,6 +28,8 @@ Pick garments, colour them, see them on a block character, and download the PNGs
 | `js/outfit.js` | What is worn, drawing order, saving and random outfits. |
 | `js/preview.js` | The block character. |
 | `js/zip.js` | The layers .zip. |
+| `js/codes.js` | Colour code sheets: replace a picture's code colours with overlays. |
+| `js/pdn.js` | Reads layered Paint.NET files and turns their layers into picture layers. |
 | `js/main.js` | The page. |
 
 A garment is a function that colours one point on the body, so stripes and hems carry across the template's separate faces. To add one, copy an entry in `js/items.js`:
@@ -61,6 +63,23 @@ node tools/rcg.mjs render examples/street-hoodie.rcg.json --out out --sheets --v
 - Text, number and emblem garments need a canvas, so they are skipped here and a warning names them.
 
 Outfit files are `.rcg.json` (the page's Save). `examples/` holds three to start from.
+
+## Importing layered files and colour-coded assets
+
+**Layered Paint.NET files (.pdn).** In the page, open the Layers section and press **Import layered file (.pdn)**. Each layer that has pixels becomes a picture layer on the current sheet, placed so its pixels land on the same pixels of the template (the file must be 585x559). The import is one undo step and keeps each layer's name, opacity, blend mode (normal, multiply, screen and overlay; any other becomes normal, with a note) and visible flag. Layers that were hidden in the file are hidden here: switch them on in Layers. Only files saved by Paint.NET 4 or 5 work. A file in the old whole-file gzip format must be saved again in a newer Paint.NET. A big file makes a big project, so the browser may be unable to keep it between visits: use Save project.
+
+```
+node tools/rcg.mjs import layers.pdn --sheet shirt --out outfit.rcg.json                         # a new outfit
+node tools/rcg.mjs import bottoms.pdn --sheet pants --into outfit.rcg.json --out outfit.rcg.json   # add to one
+```
+
+Exit 0 and a layer count on success; exit 1 for a file it cannot read, with the reason on stderr.
+
+**Colour codes.** Some shared assets are "colour coded": each overlay (stitching, a highlight, shading) is painted in one flat code colour, and a sheet from the asset's maker says what each colour stands for. Instead of replacing each colour by hand, give the picture layer a code sheet. In the page, select the picture layer, set **Colour codes** to **New sheet from this picture**, and for each colour choose what it becomes: black or white at a set opacity, another colour, hidden (clear) or kept. The sheet has a tolerance (0 to 32, how far a colour may be from a code colour on each of red, green and blue) and says what happens to colours that no code matches. The sheet is part of the project (`codeSheets`) and can be exported and imported as a small `.json` file. Fill in the values from the maker's sheet: this tool does not know any of them.
+
+**Base colour.** A coded asset is often see-through inside the garment, because the user's own colour goes there. A picture layer on the whole sheet, with a 585x559 picture, can have a **Base colour** (`"base": "#rrggbb"`): inside the template's faces, every pixel that a code did not clear gets that colour under it. Pixels that a code made "hide" stay clear, so lower layers show through (for example a coat's opening). Outside the faces nothing changes. On any other picture or anchor the base is ignored, and the checks say so.
+
+`node tools/rcg.mjs codes picture.png` prints a starter sheet for a picture. See `node tools/rcg.mjs list` for the format.
 
 ## Agent skill
 

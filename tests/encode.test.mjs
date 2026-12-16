@@ -212,3 +212,27 @@ test("WebP targets: 512x512 flat still under 60 KB; 36 frames under 2 MB and 10 
   assert.equal(a.frames.length, 36);
   for (const i of [0, 17, 35]) assert.deepEqual(a.frames[i], frames[i], `frame ${i}`);
 });
+
+test("PNG decode: packed 4-bit palette with tRNS, and 1-bit grey with the Sub filter", () => {
+  // A PNG from parts: IHDR, optional PLTE/tRNS, one IDAT of the given filtered rows (already packed).
+  const chunk = (type, body) => {
+    const out = Buffer.alloc(12 + body.length), td = Buffer.concat([Buffer.from(type, "latin1"), Buffer.from(body)]);
+    out.writeUInt32BE(body.length, 0); td.copy(out, 4); out.writeUInt32BE(zlib.crc32(td) >>> 0, 8 + body.length);
+    return out;
+  };
+  const make = (w, h, depth, colour, rows, extra = []) => {
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = depth; ihdr[9] = colour;
+    return new Uint8Array(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), ...extra,
+      chunk("IDAT", zlib.deflateSync(Buffer.from(rows.flat()))), chunk("IEND", [])]));
+  };
+  const px = (img, x, y) => [...img.data.subarray((y * img.width + x) * 4, (y * img.width + x) * 4 + 4)];
+  // 3x2, 4 bits: row 0 indices 0,1,2 -> bytes 0x01, 0x20; row 1 indices 2,1,0 -> 0x21, 0x00. Index 1 is half see-through.
+  const pal = make(3, 2, 4, 3, [[0, 0x01, 0x20], [0, 0x21, 0x00]],
+    [chunk("PLTE", [255, 0, 0, 0, 255, 0, 0, 0, 255]), chunk("tRNS", [255, 128])]);
+  const a = png.decode(pal, { inflate: zlib.inflateSync });
+  assert.deepEqual([px(a, 0, 0), px(a, 1, 0), px(a, 2, 0), px(a, 0, 1)], [[255, 0, 0, 255], [0, 255, 0, 128], [0, 0, 255, 255], [0, 0, 255, 255]]);
+  // 10x1, 1 bit grey, Sub filter: wanted bits 1011000011 -> bytes 0b10110000, 0b11000000. Sub stores each byte
+  // minus the byte before it (bpp is 1 byte for packed rows): 0xB0, 0xC0 - 0xB0 = 0x10.
+  const grey = png.decode(make(10, 1, 1, 0, [[1, 0xb0, 0x10]]), { inflate: zlib.inflateSync });
+  assert.deepEqual(Array.from({ length: 10 }, (_, x) => px(grey, x, 0)[0]), [255, 0, 255, 255, 0, 0, 0, 0, 255, 255]);
+});

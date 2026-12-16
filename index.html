@@ -12,6 +12,7 @@
 <script src="js/details.js" defer></script>
 <script src="js/items.js" defer></script>
 <script src="js/outfit.js" defer></script>
+<script src="js/codes.js" defer></script>
 <script src="js/project.js" defer></script>
 <script src="js/compose.js" defer></script>
 <script src="js/checks.js" defer></script>
@@ -21,6 +22,7 @@
 <script src="js/rigs.js" defer></script>
 <script src="js/raster.js" defer></script>
 <script src="js/webp.js" defer></script>
+<script src="js/pdn.js" defer></script>
 <script src="js/zip.js" defer></script>
 <script src="js/editor-ui.js" defer></script>
 <script src="js/main.js" defer></script>
@@ -103,8 +105,10 @@
           <button type="button" id="add-text">Add text</button>
           <button type="button" id="add-fill" title="A colour or pattern on chosen parts of the body">Add fill</button>
           <button type="button" id="add-paint" title="A layer to paint on with the Brush, Line and Bucket tools">Add paint layer</button>
+          <button type="button" id="import-pdn" title="A layered Paint.NET file at the template size (585x559): each layer becomes a picture layer on this sheet">Import layered file (.pdn)</button>
         </div>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <input type="file" id="pdn-file" accept=".pdn" hidden>
         <ol id="layer-list" class="layer-list"></ol>
         <div id="inspector" class="inspector"></div>
       </div>

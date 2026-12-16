@@ -84,6 +84,12 @@ body's symmetry, not a flip of the sheet.
   `scale` 1 fits the picture's longer side to the anchor's width. `rot` is degrees. `mirror` flips it.
   `{ "id": "L2", "kind": "image", "src": "img:logo", "anchor": "torso.front", "x": 0.5, "y": 0.3, "scale": 0.4, "rot": 0 }`
   and `"images": { "logo": "data:image/png;base64,..." }`
+  An image layer may also have `"codes": "<sheetId>"`, naming a colour code sheet in the outfit's top-level
+  `codeSheets` (`{ name, tolerance, others, codes: [{ color, to, opacity }] }`; `list` describes it). Each code
+  colour of the picture becomes black, white, another colour, clear or unchanged. The owner gives the values.
+  `node tools/rcg.mjs codes picture.png` prints a starter sheet.
+  An image layer on the whole sheet (anchor "sheet" or none) with a 585x559 picture may have `"base": "#rrggbb"`:
+  inside the template faces it puts that colour under the picture; pixels a code hid stay clear. Ignored otherwise.
 - **fill**: a colour or pattern on regions (a part such as `torso`, or a face such as `rarm.front`). `band` is
   `[top, bottom]` as fractions of the part height. `color2` is the second colour of a pattern. Pattern sizes are
   fixed: `Stripes` are 12-pixel horizontal bands, `Vertical stripes` 16-pixel columns, `Pinstripe` a 1-pixel line
@@ -105,6 +111,12 @@ body's symmetry, not a flip of the sheet.
 - **shade**: code-drawn folds and edge darkening over what is under it. Put it last on the sheet.
   `{ "id": "L7", "kind": "shade", "params": { "strength": 0.5 } }`
 
+## Layered files
+
+`node tools/rcg.mjs import file.pdn --sheet shirt|pants [--into outfit.rcg.json] --out new.rcg.json` adds every
+layer of a layered Paint.NET file (585x559) to an outfit as picture layers, with the file's names, opacity, blend
+and visible flags. Most layers come in hidden. Set `hidden` to false on the ones the request needs.
+
 ## What R15 hides
 
 R15 bodies show only part of each template face. These rows (0 to 127 down a face) never show. Keep logos,
@@ -114,9 +126,10 @@ text and stripe ends off them:
 - Arms: rows 63-64 and 110-112. Rows 112-128 are the hand. A sleeve that should reach the hand must paint them.
 - Legs: rows 0-19 (the lower torso covers them), 61-64 and 108-112. Rows 112-128 are the foot.
 
-R6 shows all rows. If the owner wants both rigs, design for R15. On an `r15` outfit, `check` prints a warning
-when the drawn pixels of an image or text layer fall on these rows, and names the layer. `check --strict` exits 1
-on any warning, including these.
+R6 shows all rows. If the owner wants both rigs, design for R15. On an `r15` outfit (or with `check --rig r15`),
+`check` prints a warning when the drawn pixels of a text layer, or of an image layer on a face or strip, fall on
+these rows, and names the layer. An image layer on the whole sheet (a garment picture, an imported layer) gets a
+note instead, since cloth running through those rows is normal. `check --strict` exits 1 on any warning.
 
 ## Limits
 

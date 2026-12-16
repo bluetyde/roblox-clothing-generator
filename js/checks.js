@@ -131,18 +131,50 @@
       if (layer.hidden || (layer.kind !== "image" && layer.kind !== "text")) continue;
       const paints = paintsIn(layer, sheet, project, images);
       if (!paints) continue;
-      const hit = [];
+      // Left and right limbs share a name ("arm", "leg"), so their bands are merged into one entry.
+      const byName = new Map();
       for (const part of PARTS[sheet]) {
-        const { name, bands } = HIDDEN[part], found = [];
+        const { name, bands } = HIDDEN[part];
         for (const [a, b] of bands) {
-          if (SIDES.some(face => { const [rx, ry, rw] = RECTS[part][face]; return paints(rx, ry + a, rx + rw, ry + b); })) found.push(`${a}-${b}`);
+          if (!SIDES.some(face => { const [rx, ry, rw] = RECTS[part][face]; return paints(rx, ry + a, rx + rw, ry + b); })) continue;
+          if (!byName.has(name)) byName.set(name, []);
+          if (!byName.get(name).some(([x]) => x === a)) byName.get(name).push([a, b]);
         }
-        if (found.length) hit.push(`${name === "torso" ? "the torso" : `the ${name}s`} (rows ${found.join(", ")})`);
       }
+      const hit = [...byName].map(([name, found]) =>
+        `${name === "torso" ? "the torso" : `the ${name}s`} (rows ${found.sort((p, q) => p[0] - q[0]).map(([a, b]) => `${a}-${b}`).join(", ")})`);
       if (!hit.length) continue;
       const name = layer.kind === "text" ? "text layer" : "picture layer";
-      add(out, "warn", "cut-rows",
+      // A picture on the whole sheet is usually a garment (an imported layer, a full template): cloth that runs
+      // through those rows is normal, so it is a note. Logos and text on a face or strip get the warning.
+      if (layer.kind === "image" && (layer.anchor || "sheet") === "sheet") add(out, "info", "cut-rows",
+        `The picture layer ${layer.id} on the ${sheet} sheet covers rows that are hidden on an R15 body: ${hit.join(" and ")}. That is normal for a whole garment; check that no logo, text or stripe end sits there.`,
+        sheet, layer.id);
+      else add(out, "warn", "cut-rows",
         `The ${name} ${layer.id} on the ${sheet} sheet crosses rows that are hidden on an R15 body: ${hit.join(" and ")}. Roblox cuts the design there on R15. Move it off those rows.`,
+        sheet, layer.id);
+    }
+  }
+
+  // ---- Colour coded pictures -----------------------------------------------------------------------------
+
+  // A coded layer whose picture has colours that no code in its sheet matches: say how many and how many pixels.
+  function codeChecks(project, images, out) {
+    if (!RCG.codes || !images) return;
+    for (const sheet of ["shirt", "pants"]) for (const layer of project.sheets[sheet] || []) {
+      if (!layer.hidden && layer.kind === "image" && layer.base) {
+        const pic = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+        if ((layer.anchor || "sheet") !== "sheet" || (pic && !RCG.codes.baseFits(pic)))
+          add(out, "info", "base-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has a base colour, but it only works for a ${W} by ${H} picture on the whole sheet. It is ignored.`, sheet, layer.id);
+      }
+      if (layer.hidden || layer.kind !== "image" || !layer.codes) continue;
+      const codes = project.codeSheets?.[layer.codes], image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+      if (!codes || !image?.data) continue;
+      const left = RCG.codes.unmapped(image, codes);
+      if (!left.length) continue;
+      const pixels = left.reduce((n, c) => n + c.count, 0);
+      add(out, "info", "codes-unmapped",
+        `The picture layer ${layer.id} on the ${sheet} sheet uses the colour codes "${codes.name || layer.codes}", but ${label(left.length)} ${left.length === 1 ? "colour" : "colours"} in its picture (${label(pixels)} ${pixels === 1 ? "pixel" : "pixels"}) ${left.length === 1 ? "is" : "are"} not in the sheet. ${codes.others === "hide" ? (left.length === 1 ? "It is" : "They are") + " left out." : (left.length === 1 ? "It is" : "They are") + " drawn as " + (left.length === 1 ? "it is" : "they are") + "."}`,
         sheet, layer.id);
     }
   }
@@ -155,6 +187,7 @@
       const pic = unpack(sheet, sheets);
       if (pic) pixelChecks(sheet, pic, out);
     }
+    if (project && project.sheets) codeChecks(project, images, out);
     if (project && project.rig === "r15" && project.sheets) cutRowChecks(project, images, out);
     return out;
   }

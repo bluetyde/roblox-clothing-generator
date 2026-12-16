@@ -4,29 +4,34 @@
 //
 // Exit codes: 0 done, 1 invalid outfit or bad input (message on stderr), 2 internal error or bad usage.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { deflateSync, inflateSync } from "node:zlib";
-import { join, resolve } from "node:path";
+import { deflateSync, inflateSync, gunzipSync } from "node:zlib";
+import { join, resolve, basename } from "node:path";
 import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
-const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template } = RCG;
+const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template, codes, pdn } = RCG;
 
 const USAGE = `usage:
   node tools/rcg.mjs list
-  node tools/rcg.mjs check  <outfit.rcg.json> [--strict]
+  node tools/rcg.mjs check  <outfit.rcg.json> [--strict] [--rig r6|r15]
   node tools/rcg.mjs render <outfit.rcg.json> --out <dir> [--sheets] [--views] [--turntable]
         [--rig r6|r15] [--frames N] [--size S] [--pitch DEG] [--bg "#rrggbb"|transparent]
+  node tools/rcg.mjs codes  <picture.png>
+  node tools/rcg.mjs import <file.pdn> --sheet shirt|pants [--into <outfit.rcg.json>] --out <new.rcg.json>
 
   --strict     (check) exit 1 when the export checks find a warning.
   --sheets     shirt.png, pants.png (585x559) and tshirt.png (512x512)
   --views      views.png: 8 labelled views on a 4x2 grid
   --turntable  spin.webp: looping animation (default 36 frames, 512x512, 12 fps)
   With none of the three, --sheets and --views are made.
-  --rig        default r15.  --size: width of one view / turntable frame (views 256, turntable 512).
+  --rig        render: default r15. check: default the outfit's rig.  --size: width of one view / turntable frame (views 256, turntable 512).
   --pitch      tilt in degrees for the 3/4 views (default 30) and the turntable (default 0).
-  --bg         default #dfe3e8.  "transparent" keeps the background clear.`;
+  --bg         default #dfe3e8.  "transparent" keeps the background clear.
+  codes        prints a starter colour code sheet for a picture (its colours, each set to keep).
+  import       adds every layer of a layered Paint.NET file (585x559) as a picture layer on the shirt or
+               pants sheet of --into (default: a blank outfit) and writes the result to --out.`;
 
 class Fail extends Error { constructor(message, code = 1) { super(message); this.code = code; } }
 
@@ -97,7 +102,13 @@ function list() {
   const kinds = P.KINDS.map(k => ({ kind: k, drawn: true }));
   const details = RCG.details.catalog.map(({ id, kind, name, sheets, params }) => ({ id, kind, name, sheets, params }));
   const anchors = { shirt: P.anchorsOf("shirt"), pants: P.anchorsOf("pants") };
-  return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, details, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, fonts: P.FONTS, anchors };
+  const colourCodes = {
+    about: "An image layer may have codes: \"<sheetId>\". The id names a sheet in the outfit's top-level codeSheets. Each code colour of the picture is replaced as the sheet says. `node tools/rcg.mjs codes <picture.png>` prints a starter sheet.",
+    outfitField: { codeSheets: { "<sheetId>": { name: "text, 60 characters or fewer", tolerance: "whole number 0 to 32 (default 0): how far a colour may be from a code colour, on each of red, green and blue", others: "keep (default) or hide: what happens to colours no code matches", codes: [{ color: "#rrggbb", to: "black | white | #rrggbb | hide | keep", opacity: "0 to 1 (default 1)" }] } } },
+    rules: "A pixel with alpha 0 stays clear. Otherwise the first code within tolerance wins. black, white and #rrggbb give that colour with alpha = round(opacity * pixel alpha). hide makes the pixel clear. keep leaves it. No match: others decides.",
+    file: { format: "rcg-code-sheet", version: 1, name: "...", tolerance: 0, others: "keep", codes: ["..."] },
+  };
+  return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, details, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, fonts: P.FONTS, anchors, colourCodes };
 }
 
 function parseColor(text) {
@@ -189,6 +200,46 @@ function render(file, flags) {
   return written;
 }
 
+// A starter colour code sheet for a picture: its most common colours, each set to keep.
+function codesCommand(file) {
+  if (!file) throw new Fail(`missing picture file\n${USAGE}`, 2);
+  let bytes;
+  try { bytes = readFileSync(file); } catch (e) { throw new Fail(`cannot read ${file}: ${e.code || e.message}`); }
+  let image;
+  try { image = png.decode(new Uint8Array(bytes), { inflate: inflateSync }); } catch (e) { throw new Fail(`${file} is not a PNG this tool can read (${e.message})`); }
+  const pal = codes.palette(image);
+  if (pal.total > 64) process.stderr.write(`note: this picture has ${pal.total} colours, so it is probably not colour coded. Only the 64 most common are listed.\n`);
+  return { format: "rcg-code-sheet", version: 1, name: basename(file).replace(/\.[^.]+$/, "").slice(0, 60), tolerance: 0, others: "keep",
+    codes: pal.colors.map(c => ({ color: c.color, to: "keep", opacity: 1 })) };
+}
+
+// Add the layers of a layered Paint.NET file to an outfit (or a blank one) and write it.
+async function importCommand(file, flags) {
+  if (!file) throw new Fail(`missing .pdn file\n${USAGE}`, 2);
+  if (flags.sheet !== "shirt" && flags.sheet !== "pants") throw new Fail(`import needs --sheet shirt or --sheet pants\n${USAGE}`, 2);
+  if (!flags.out) throw new Fail(`import needs --out <new.rcg.json>\n${USAGE}`, 2);
+  let bytes;
+  try { bytes = readFileSync(file); } catch (e) { throw new Fail(`cannot read ${file}: ${e.code || e.message}`); }
+  const project = flags.into ? load(flags.into) : P.blank();
+  let result;
+  try {
+    const doc = await pdn.read(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length), { gunzip: gunzipSync });
+    result = pdn.toLayers(doc, flags.sheet, (rgba, w, h) => png.encode(rgba, w, h, { deflate: deflateSync }), { taken: project.images });
+  } catch (e) {
+    if (e instanceof pdn.PdnError || e?.code?.startsWith?.("Z_")) throw new Fail(`${file}: ${e.message}`);
+    throw e;
+  }
+  Object.assign(project.images, result.images);
+  for (const layer of result.layers) P.addLayer(project, flags.sheet, layer);
+  const errors = P.validate(project);
+  if (errors.length) throw new Fail(`the result is not a valid outfit:\n` + errors.slice(0, 5).map(x => "  " + describe(x, project)).join("\n"), 2);
+  mkdirSync(resolve(flags.out, ".."), { recursive: true });
+  writeFileSync(flags.out, P.toJSON(project));
+  result.warnings.forEach(w => process.stderr.write(`warning: ${w}\n`));
+  const hidden = result.layers.filter(l => l.hidden).length;
+  return `imported ${result.layers.length} layers into ${flags.sheet} (${hidden} hidden), wrote ${flags.out}`;
+}
+
 // ---- Main ----------------------------------------------------------------------------------------------
 
 const BOOLEAN = new Set(["sheets", "views", "turntable", "strict"]);
@@ -199,7 +250,7 @@ function parseArgs(argv) {
     if (!a.startsWith("--")) { positional.push(a); continue; }
     const name = a.slice(2);
     if (BOOLEAN.has(name)) flags[name] = true;
-    else if (["out", "rig", "frames", "size", "pitch", "bg"].includes(name)) {
+    else if (["out", "rig", "frames", "size", "pitch", "bg", "sheet", "into"].includes(name)) {
       if (i + 1 >= argv.length) throw new Fail(`--${name} needs a value`, 2);
       flags[name] = argv[++i];
     } else throw new Fail(`unknown option ${a}\n${USAGE}`, 2);
@@ -212,12 +263,18 @@ try {
   if (command === "list") process.stdout.write(JSON.stringify(list(), null, 1) + "\n");
   else if (command === "check") {
     const project = load(file);
+    if (flags.rig !== undefined) {   // check as if worn on this body (the R15 cut-row checks need r15)
+      if (!["r6", "r15"].includes(flags.rig)) throw new Fail(`--rig must be r6 or r15, not ${JSON.stringify(flags.rig)}`, 2);
+      project.rig = flags.rig;
+    }
     warnings(project).forEach(w => process.stderr.write(`warning: ${w}\n`));
     const images = decodeImages(project, w => process.stderr.write(`warning: ${w}\n`));
     const results = exportChecks(project, compose.render(project, images), images);
     process.stdout.write(`ok: ${file} (${P.SHEETS.map(s => `${s} ${project.sheets[s].length}`).join(", ")} layers)\n`);
     if (results.some(r => r.level === "error" || (flags.strict && r.level === "warn"))) process.exit(1);
   } else if (command === "render") process.stdout.write(render(file, flags).join("\n") + "\n");
+  else if (command === "codes") process.stdout.write(JSON.stringify(codesCommand(file), null, 1) + "\n");
+  else if (command === "import") process.stdout.write(await importCommand(file, flags) + "\n");
   else if (!command || command === "help" || command === "--help") process.stdout.write(USAGE + "\n");
   else throw new Fail(`unknown command ${JSON.stringify(command)}\n${USAGE}`, 2);
 } catch (e) {
