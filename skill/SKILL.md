@@ -106,6 +106,14 @@ body's symmetry, not a flip of the sheet.
   tolerance, default the code sheet's or 0) becomes its own fill colour, keeps its alpha, and may have its own
   fabric texture. `shade` scales the fill by the pixel's lightness against the key colour. Runs before the code sheet
   and wins over it. Example: `{ "color": "#ff00ff", "fill": "#6b5b3e", "shade": true, "texture": "img:canvas" }`
+  An image layer may have `"recolour": [{ "mode": "shift" | "tint", "select": { "color", "hue", "minSat" }, "hue", "saturation",
+  "lightness", "to", "keepDark", "keepGrey" }]` (up to 8 steps, in order) to recolour a finished picture and keep its
+  shading and outlines. `shift`: hue by degrees (-180..180), saturation and lightness by a fraction (-1..1). `tint`: the
+  pixels take the hue and saturation of `to` and the median lightness lands on `to`'s lightness. `select` limits a step to
+  one hue range (`hue` degrees, default 30; `minSat`, default 0.15), for example the cloth but not a metal zip. `keepDark`
+  (default 0.12) and `keepGrey` (default 0 shift, 0.06 tint) protect outlines and greys. Alpha and code colours are never
+  changed. Example: `"recolour": [{ "mode": "tint", "to": "#5b6236", "select": { "color": "#4f6585", "hue": 40 } }]`.
+  `check` warns when a `select` matches no pixel.
   Any image, text or paint layer may have `"clip": true`: it then shows only over the cloth composed below it (its
   alpha times theirs), so a wear, dirt or pattern overlay stays off bare skin. Put the clipped layer above the garment.
 - **fill**: a colour or pattern on regions (a part such as `torso`, or a face such as `rarm.front`). `band` is

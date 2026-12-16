@@ -44,6 +44,11 @@
     return { list, sig };
   }
 
+  /** (r, g, b) -> true when a prepared key fill takes that colour (recolour leaves those pixels alone). */
+  function matcher(prepared) {
+    return (r, g, b) => prepared.list.some(k => Math.abs(r - k.key[0]) <= k.tol && Math.abs(g - k.key[1]) <= k.tol && Math.abs(b - k.key[2]) <= k.tol);
+  }
+
   /** A new picture with each key colour replaced, and a mask (1 = this pixel was filled). The input is not changed. */
   function apply(image, prepared) {
     const { width, height, data } = image, out = new Uint8ClampedArray(data), fixed = new Uint8Array(width * height);
@@ -108,5 +113,5 @@
     }
   }
 
-  RCG.keyFills = { prepare, apply, keep, validate };
+  RCG.keyFills = { prepare, apply, keep, matcher, validate };
 })(globalThis.RCG || (globalThis.RCG = {}));

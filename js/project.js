@@ -161,6 +161,7 @@
     if (!project.sheets || typeof project.sheets !== "object") return bad("sheets", "must list the layers of shirt, pants and tshirt"), errors;
     if (RCG.codes) RCG.codes.validate(project, bad);
     if (RCG.keyFills) RCG.keyFills.validate(project, bad);
+    if (RCG.recolour) RCG.recolour.validate(project, bad);
 
     const ids = new Set();
     for (const sheet of SHEETS) {

@@ -375,7 +375,7 @@
   let nextImageId = 1;
   const imageId = image => imageIds.get(image) || (imageIds.set(image, nextImageId), nextImageId++);
 
-  // A colour coded picture: the picture with its code sheet applied (js/codes.js). Kept by picture and sheet, so a
+  // A colour coded picture: the picture recoloured (js/recolour.js), then with its code sheet applied (js/codes.js). Kept by picture and sheet, so a
   // layer repaints without mapping every pixel again, and the same result keeps the same identity (and mips).
   const mapped = new Map();
   // `base` fills the inside of the template faces under a sheet-anchored 585x559 picture (codes.applyBase).
@@ -400,17 +400,23 @@
     const base = RCG.codes && typeof layer.base === "string" && /^#[0-9a-f]{6}$/i.test(layer.base) && (layer.anchor || "sheet") === "sheet"
       && (sheetName === "shirt" || sheetName === "pants") && RCG.codes.baseFits(image) ? layer.base.toLowerCase() : "";
     const kf = RCG.keyFills && RCG.keyFills.prepare(layer, images, sheet?.tolerance, imageId);
-    if ((!sheet || !RCG.codes) && !base && !kf) return { image, sig: "" };
+    const rec = RCG.recolour && Array.isArray(layer.recolour) && layer.recolour.length ? layer.recolour : null;
+    if ((!sheet || !RCG.codes) && !base && !kf && !rec) return { image, sig: "" };
     const texKey = base && typeof layer.texture === "string" ? /^img:(.+)$/.exec(layer.texture)?.[1] : "", texImage = texKey && images?.[texKey];
     const texture = texImage && RCG.codes.TEXTURE_BLENDS ? { image: texImage, blend: RCG.codes.TEXTURE_BLENDS.includes(layer.textureBlend) ? layer.textureBlend : "multiply",
       opacity: typeof layer.textureOpacity === "number" && layer.textureOpacity >= 0 && layer.textureOpacity <= 1 ? layer.textureOpacity : 1 } : null;
-    const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (base ? `|base ${base} ${sheetName}` : "")
+    const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (rec ? `|recolour ${RCG.recolour.signature(rec)}` : "") + (base ? `|base ${base} ${sheetName}` : "")
       + (texture ? `|texture ${imageId(texture.image)} ${texture.blend} ${texture.opacity}` : "") + (kf ? kf.sig : ""), id = `${imageId(image)}|${sig}`;
     let hit = mapped.get(id);
     if (!hit) {
       const hidden = base ? new Uint8Array(image.width * image.height) : null;
-      const filled = kf ? RCG.keyFills.apply(image, kf) : null;   // key fills come before the code sheet and win over it
-      hit = sheet && RCG.codes ? RCG.codes.apply(filled ? filled.image : image, sheet, hidden) : filled ? filled.image : image;
+      // Stage 2, recolour: code colours and key-fill colours stay as they are, so the later stages still find them.
+      const codeHit = rec && sheet && RCG.codes ? RCG.codes.matcher(sheet) : null, keyHit = rec && kf ? RCG.keyFills.matcher(kf) : null;
+      const keepColour = codeHit && keyHit ? (r, g, b) => codeHit(r, g, b) || keyHit(r, g, b) : codeHit || keyHit;
+      const recoloured = rec ? RCG.recolour.apply(image, rec, keepColour) : image;
+      // Stage 3, key fills: before the code sheet, and they win over it.
+      const filled = kf ? RCG.keyFills.apply(recoloured, kf) : null;
+      hit = sheet && RCG.codes ? RCG.codes.apply(filled ? filled.image : recoloured, sheet, hidden) : filled ? filled.image : recoloured;
       if (filled) RCG.keyFills.keep(hit, filled.image, filled.fixed, hidden);
       if (base) hit = RCG.codes.applyBase(hit, base, RCG.codes.faceMask(sheetName), hidden, texture);
       if (mapped.size >= 24) mapped.delete(mapped.keys().next().value);

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "keyfills", "project", "compose", "checks"]) await import(`../js/${file}.js`);
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "recolour", "keyfills", "project", "compose", "checks"]) await import(`../js/${file}.js`);
 const { project: P, compose, checks } = globalThis.RCG;
 const W = 585, H = 559;
 const at = (data, x, y) => [...data.subarray((y * W + x) * 4, (y * W + x) * 4 + 4)];
@@ -56,4 +56,18 @@ test("key fills: tolerance, validation and the unused-fill check", () => {
   layer.keyFills = [{ color: "#00ff00", fill: "#102030" }];
   const sheets = compose.create().render(project, pictures);
   assert.ok(checks.run(project, sheets, pictures).some(r => r.code === "keyfill-unused"));
+});
+
+test("a recolour leaves key-fill colours alone, so the key fill still finds them", () => {
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < data.length; i += 4) data.set(i / 4 % W < 290 ? [255, 0, 255, 255] : [200, 50, 50, 255], i);
+  const project = P.blank();
+  project.images.a = "data:image/png;base64,AA==";
+  P.addLayer(project, "shirt", { kind: "image", src: "img:a", anchor: "sheet", x: 0.5, y: 0.5, scale: 1,
+    recolour: [{ mode: "shift", hue: 120 }], keyFills: [{ color: "#ff00ff", fill: "#556b2f" }] });
+  assert.deepEqual(P.validate(project), []);
+  const out = compose.render(project, { a: { width: W, height: H, data } }).shirt;
+  assert.deepEqual(at(out, 10, 10), [0x55, 0x6b, 0x2f, 255]);   // the key colour took its fill
+  const [r, g] = at(out, 400, 10);
+  assert.ok(g > r, "the red cloth was recoloured (hue +120 makes it green)");
 });

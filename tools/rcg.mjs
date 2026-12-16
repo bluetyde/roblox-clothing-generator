@@ -8,7 +8,7 @@ import { deflateSync, inflateSync, inflateRawSync, gunzipSync } from "node:zlib"
 import { join, resolve, basename } from "node:path";
 import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "keyfills", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
 const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template, codes, pdn } = RCG;
@@ -114,7 +114,11 @@ function list() {
     keyFills: "An image layer may have keyFills: [{ color: \"#rrggbb\", fill: \"#rrggbb\", tolerance: 0-255 (default: the code sheet tolerance, or 0), shade: true|false, texture: \"img:<key>\", textureBlend, textureOpacity }]. Each key colour of the picture becomes its own fill, before the code sheet.",
     file: { format: "rcg-code-sheet", version: 1, name: "...", tolerance: 0, others: "keep", codes: ["..."] },
   };
-  return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, details, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, fonts: P.FONTS, anchors, colourCodes };
+  const recolour = {
+    about: "An image layer may have recolour: [step, ...] (up to 8, in order), run before the code sheet and base colour. Alpha and code colours never change.",
+    step: { mode: "shift | tint", select: "optional { color: #rrggbb, hue: 0-180 degrees (default 30), minSat: 0-1 (default 0.15) }", hue: "-180 to 180 (shift)", saturation: "-1 to 1 (shift)", lightness: "-1 to 1 (shift)", to: "#rrggbb (tint, required)", keepDark: "0-1 (default 0.12): darker pixels stay", keepGrey: "0-1 (default 0 shift, 0.06 tint): less saturated pixels stay" },
+  };
+  return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, details, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, fonts: P.FONTS, anchors, colourCodes, recolour };
 }
 
 function parseColor(text) {
