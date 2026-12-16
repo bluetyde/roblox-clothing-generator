@@ -13,12 +13,14 @@
 <script src="js/outfit.js" defer></script>
 <script src="js/project.js" defer></script>
 <script src="js/compose.js" defer></script>
+<script src="js/editor.js" defer></script>
 <script src="js/history.js" defer></script>
 <script src="js/preview.js" defer></script>
 <script src="js/rigs.js" defer></script>
 <script src="js/raster.js" defer></script>
 <script src="js/webp.js" defer></script>
 <script src="js/zip.js" defer></script>
+<script src="js/editor-ui.js" defer></script>
 <script src="js/main.js" defer></script>
 </head>
 <body>
@@ -52,6 +54,16 @@
     <figure id="flat-box" hidden>
       <canvas id="flat" width="585" height="559" role="img" aria-label="Flat template"></canvas>
     </figure>
+    <div class="tools" id="tools" role="group" aria-label="Edit tools">
+      <button type="button" data-tool="move" aria-pressed="true" title="Select, move, scale and turn pictures and text">Move</button>
+      <button type="button" data-tool="brush" aria-pressed="false" title="Paint with a brush">Brush</button>
+      <button type="button" data-tool="eraser" aria-pressed="false" title="Erase paint">Eraser</button>
+      <button type="button" data-tool="line" aria-pressed="false" title="Draw a straight line">Line</button>
+      <button type="button" data-tool="bucket" aria-pressed="false" title="Fill a shape with colour">Bucket</button>
+      <input type="color" id="paint-color" value="#d22e2e" title="Paint colour" aria-label="Paint colour">
+      <label class="check" title="Paint size in template pixels">Size <input type="range" id="paint-size" min="1" max="24" value="4"></label>
+      <label class="check" title="Draw each stroke on the opposite side of the body too"><input type="checkbox" id="paint-sym"> Mirror</label>
+    </div>
     <div class="switch" id="rig-switch" role="group" aria-label="Character type">
       <button type="button" data-rig="r6" aria-pressed="true" title="Classic blocky R6 body">R6</button>
       <button type="button" data-rig="r15" aria-pressed="false" title="R15 body: the arms and legs have joints">R15</button>
@@ -82,12 +94,17 @@
     </div>
     <div id="sections"></div>
     <details class="section" open>
-      <summary><h2>Your images</h2><span>kept in your project file</span></summary>
+      <summary><h2>Layers</h2><span id="layers-count">kept in your project file</span></summary>
       <div class="body">
-        <p class="note">A 585×559 PNG is added as a full layer. Any other image is placed on the torso as a logo.</p>
-        <button type="button" id="add-image">Add image</button>
+        <div class="row">
+          <button type="button" id="add-image" title="A 585x559 PNG becomes a full layer; any other picture goes on the torso as a logo">Add image</button>
+          <button type="button" id="add-text">Add text</button>
+          <button type="button" id="add-fill" title="A colour or pattern on chosen parts of the body">Add fill</button>
+          <button type="button" id="add-paint" title="A layer to paint on with the Brush, Line and Bucket tools">Add paint layer</button>
+        </div>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-        <div id="custom"></div>
+        <ol id="layer-list" class="layer-list"></ol>
+        <div id="inspector" class="inspector"></div>
       </div>
     </details>
     <details class="section">

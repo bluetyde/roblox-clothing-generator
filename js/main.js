@@ -43,6 +43,23 @@
   const remembered = new Map();   // item id -> the colours it had when last taken off
   let sheets = null;              // the last composed { shirt, pants, tshirt }
 
+  // The editor's panels and tools (editor-ui.js). Defined here, used by the drawing and wardrobe code below.
+  const edit = RCG.editorUI.create({
+    el, composer, get hooks() { return hooks; }, flat: $("flat"), model: $("model"),
+    project: () => project, commit: group => commit(group), update: () => update(), say: text => say(text), garment: () => view.garment,
+    pictures: () => pictures(), refresh: () => renderWardrobe(), redraw: () => drawView(),
+    pickOpts() {
+      const canvas = $("model");
+      return view.kind === "model" ? { rig: RCG.rigs[ui.rig], width: canvas.width, height: canvas.height, yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch } : null;
+    },
+    dropPicture(layer) {
+      if (P.SHEETS.some(s => project.sheets[s].some(l => l.src === layer.src))) return;
+      const key = layer.src.slice(4);
+      delete project.images[key];
+      decoded.delete(key);
+    },
+  });
+
   let saveTimer = 0, savedNote = false;
   function autosave() {
     clearTimeout(saveTimer);
@@ -163,6 +180,7 @@
       ctx.clearRect(0, 0, W, H);
       ctx.drawImage(composite[view.garment], 0, 0);
       if (view.guides) drawGuides(ctx);
+      edit.drawOverlay(ctx);
     }
   }
 
@@ -285,53 +303,14 @@
       return details;
     }));
     if (focus) $(focus)?.focus({ preventScroll: true });
-    renderCustom();
+    edit.render();
   }
 
   // ---- The user's own images ----------------------------------------------------------------------------
 
-  // A full-template picture is anchored to the sheet; any other is a logo on the front or back of the torso.
-  // Size is the picture's longer side as a fraction of the torso's width (128 px); height is the centre, from the top.
+  // A full-template picture is anchored to the sheet; any other is a logo on the torso, placed on the strip
+  // that goes around the body so it can run from the front onto the sides. The layers panel (editor-ui.js) edits it.
   const FACE = 128;
-
-  function renderCustom() {
-    const garment = view.garment, under = O.bottomUp(garment), layers = project.sheets[garment];
-    $("custom").replaceChildren(...layers.filter(l => l.kind === "image").map(c => {
-      const box = el("div", { className: "editor" }), logo = c.anchor !== "sheet";
-      const row = (label, control) => {
-        control.id = `image-${c.id}-${box.childElementCount}`;
-        box.append(el("label", { textContent: label, htmlFor: control.id }), control);
-      };
-      const select = (label, options, value, apply) => {
-        const control = el("select", {}, ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
-        control.value = value;
-        control.addEventListener("change", () => { apply(control.value); commit(); });
-        row(label, control);
-      };
-      const slider = (label, key, min, max, get, put) => {
-        const control = el("input", { type: "range", min, max, value: Math.round(get()) });
-        control.addEventListener("input", () => { put(+control.value); commit(`${c.id}:${key}`); });
-        row(label, control);
-      };
-      const levels = [["0", "Under everything"], ...under.map((s, i) => [String(i + 1), i === under.length - 1 ? "On top" : `Above ${s.name.toLowerCase()}`])];
-      select("Layer", levels.reverse(), String(Math.round(P.levelOf(layers, c))), v => P.setLevel(project, garment, c, +v));
-      if (logo) {
-        select("Side", [["front", "Front"], ["back", "Back"]], c.anchor.split(".")[1], v => { c.anchor = `torso.${v}`; });
-        slider("Size", "size", 12, 128, () => c.scale * FACE, v => { c.scale = v / FACE; });
-        slider("Height", "height", 0, 128, () => c.y * FACE, v => { c.y = v / FACE; });
-      }
-      const remove = el("button", { type: "button", textContent: "Remove" });
-      remove.addEventListener("click", () => {
-        layers.splice(layers.indexOf(c), 1);
-        const key = c.src.slice(4);
-        if (!P.SHEETS.some(s => project.sheets[s].some(l => l.src === c.src))) { delete project.images[key]; decoded.delete(key); }
-        renderCustom();
-        commit();
-      });
-      return el("div", { className: "item on" },
-        el("div", { className: "pick" }, el("img", { src: project.images[c.src.slice(4)], alt: "" }), el("b", { textContent: c.name || "Picture" }), remove), box);
-    }));
-  }
 
   const readUrl = file => new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -351,13 +330,14 @@
         project.images[`img${n}`] = url;
         decoded.set(`img${n}`, { url, image });
         const logo = image.width !== W || image.height !== H;
-        P.addLayer(project, garment, { kind: "image", name: file.name.replace(/\.[^.]+$/, ""), src: `img:img${n}`,
-          anchor: logo ? "torso.front" : "sheet", x: 0.5, y: logo ? 52 / FACE : 0.5, scale: logo ? 64 / FACE : 1,
+        const layer = P.addLayer(project, garment, { kind: "image", name: file.name.replace(/\.[^.]+$/, ""), src: `img:img${n}`,
+          anchor: logo ? "torso.wrap" : "sheet", x: 0.5, y: logo ? 52 / FACE : 0.5, scale: logo ? 64 / FACE : 1,
           rot: 0, mirror: false, blend: "normal", opacity: 1 });
+        edit.state.selected = layer.id;
       } catch { errors.push(`${file.name} couldn't be read.`); }
     }
     say(errors.join(" "));
-    renderCustom();
+    renderWardrobe();
     commit();
   }
 
@@ -535,17 +515,19 @@
   const model = $("model");
   let drag = null;
   model.addEventListener("pointerdown", e => {
+    if (edit.modelDown(e)) return;   // a picture, text or the paint tools used it
     drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch };
     model.setPointerCapture(e.pointerId);
     model.classList.add("turning");
   });
   model.addEventListener("pointermove", e => {
+    if (edit.busy()) return void edit.modelMove(e);
     if (!drag) return;
     view.yaw = drag.yaw + (e.clientX - drag.x) * 0.6;
     view.pitch = Math.max(0, Math.min(0.55, drag.pitch + (e.clientY - drag.y) * 0.004));
     drawView();
   });
-  const release = () => { drag = null; model.classList.remove("turning"); };
+  const release = () => { if (edit.busy()) edit.modelUp(); drag = null; model.classList.remove("turning"); };
   model.addEventListener("pointerup", release);
   model.addEventListener("pointercancel", release);
   model.addEventListener("keydown", e => {

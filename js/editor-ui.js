@@ -1,0 +1,410 @@
+// The editor's controls on the page: the layers panel, the layer inspector, the paint tools, and the move,
+// scale and rotate handles on the flat sheet. Drag a picture or text on the 3D preview to move it.
+// Everything that changes the project goes through api.commit(), so each action is one undo step.
+(function (RCG) {
+  "use strict";
+  const E = RCG.editor, P = RCG.project, C = RCG.compose, O = RCG.outfit;
+  const { W, H, RECTS, PARTS } = RCG.template;
+
+  const PART_NAMES = { torso: "Torso", rarm: "Right arm", larm: "Left arm", rleg: "Right leg", lleg: "Left leg" };
+  const FACE_NAMES = { front: "front", back: "back", right: "right side", left: "left side", top: "top", bottom: "bottom" };
+  const KIND_NAMES = { garment: "Garment", image: "Picture", fill: "Fill", text: "Text", paint: "Paint", detail: "Detail", shade: "Shade" };
+  const HANDLE = 9, TURN_HANDLE = 18;   // pointer reach and the turn handle's distance, in screen pixels
+
+  /** api: { project(), commit(group), update(), say(text), el, garment(), pictures(), composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
+  function create(api) {
+    const { el } = api, $ = id => document.getElementById(id);
+    const state = { tool: "move", selected: null, drag: null, sym: false };
+
+    const sheetName = () => api.garment();
+    const layers = () => api.project().sheets[sheetName()];
+    const current = () => layers().find(l => l.id === state.selected) || null;
+    const nameOf = l => l.name || (l.kind === "garment" ? O.byId.get(l.item)?.name : null) || KIND_NAMES[l.kind] || l.kind;
+    const placeable = l => l && (l.kind === "image" || l.kind === "text");
+
+    // ---- The layers list ---------------------------------------------------------------------------------
+
+    function select(layer) {
+      state.selected = layer ? layer.id : null;
+      render();
+      api.redraw();
+    }
+
+    function renderList() {
+      const list = $("layer-list"), all = layers();
+      $("layers-count").textContent = `${all.length} layer${all.length === 1 ? "" : "s"}, top first`;
+      list.replaceChildren(...[...all].reverse().map(layer => {
+        const button = (text, title, onClick, pressed, disabled) => {
+          const b = el("button", { type: "button", textContent: text, title, disabled: !!disabled });
+          if (pressed !== undefined) b.setAttribute("aria-pressed", String(pressed));
+          b.addEventListener("click", e => { e.stopPropagation(); onClick(); });
+          return b;
+        };
+        const name = el("button", { type: "button", className: "name", textContent: nameOf(layer), title: "Select. Double-click to rename." }, el("small", { textContent: KIND_NAMES[layer.kind] || layer.kind }));
+        name.addEventListener("click", () => select(layer));
+        name.addEventListener("dblclick", () => { select(layer); $("insp-name")?.focus(); $("insp-name")?.select(); });
+        const row = el("li", { className: `layer${layer.id === state.selected ? " selected" : ""}${layer.hidden ? " off" : ""}` },
+          name,
+          button(layer.hidden ? "Show" : "Hide", "Hide or show this layer", () => { layer.hidden = !layer.hidden; if (!layer.hidden) delete layer.hidden; api.commit(); renderList(); }, !!layer.hidden),
+          button(layer.locked ? "Unlock" : "Lock", "A locked layer cannot be edited or removed", () => { layer.locked = !layer.locked; if (!layer.locked) delete layer.locked; api.commit(); render(); }, !!layer.locked),
+          button("Up", "Draw this layer above the next one", () => { if (E.reorder(api.project(), sheetName(), layer, 1)) { api.commit(); api.refresh(); } }),
+          button("Down", "Draw this layer below the next one", () => { if (E.reorder(api.project(), sheetName(), layer, -1)) { api.commit(); api.refresh(); } }),
+          button("Remove", "Remove this layer", () => removeLayer(layer), undefined, layer.locked));
+        return row;
+      }));
+      if (!all.length) list.append(el("li", { className: "empty", textContent: "No layers yet. Wear something in the wardrobe, or add one above." }));
+    }
+
+    function removeLayer(layer) {
+      const all = layers();
+      all.splice(all.indexOf(layer), 1);
+      if (layer.kind === "image") api.dropPicture(layer);
+      if (state.selected === layer.id) state.selected = null;
+      api.commit();
+      api.refresh();
+    }
+
+    // ---- The inspector -------------------------------------------------------------------------------------
+
+    const anchorOptions = () => [["sheet", "Whole sheet"], ...PARTS[sheetName()].flatMap(part => [
+      [`${part}.wrap`, `${PART_NAMES[part]}, all the way around`],
+      ...Object.keys(RECTS[part]).map(face => [`${part}.${face}`, `${PART_NAMES[part]} ${FACE_NAMES[face]}`])])];
+
+    function renderInspector() {
+      const box = $("inspector"), layer = current();
+      if (!layer) return box.replaceChildren(el("p", { className: "note", textContent: "Select a layer to change it. Pictures and text can be dragged on the template (with handles) or on the character." }));
+      const form = el("div", { className: "editor" }), locked = !!layer.locked;
+      let n = 0;
+      const row = (label, control) => {
+        control.id = control.id || `insp-${layer.id}-${n++}`;
+        if (locked && control.tagName !== "BUTTON") control.disabled = true;
+        form.append(el("label", { textContent: label, htmlFor: control.id }), control);
+        return control;
+      };
+      const group = key => `${layer.id}:${key}`;
+      const slider = (label, key, min, max, get, put, step = 1) => {
+        const input = row(label, el("input", { type: "range", min, max, step, value: get() }));
+        input.addEventListener("input", () => { put(+input.value); api.commit(group(key)); });
+        return input;
+      };
+      const select2 = (label, options, value, put) => {
+        const input = row(label, el("select", {}, ...options.map(([v, t]) => el("option", { value: v, textContent: t }))));
+        input.value = value;
+        input.addEventListener("change", () => { put(input.value); api.commit(); });
+        return input;
+      };
+      const colour = (label, key, fallback) => {
+        const input = row(label, el("input", { type: "color", value: layer[key] || fallback }));
+        input.addEventListener("input", () => { layer[key] = input.value; api.commit(group(key)); });
+      };
+      const check = (label, get, put) => {
+        const input = row(label, el("input", { type: "checkbox", checked: !!get() }));
+        input.addEventListener("change", () => { put(input.checked); api.commit(); if (layer.kind === "paint") syncTools(); });
+      };
+
+      const name = row("Name", el("input", { type: "text", id: "insp-name", value: layer.name || "", maxLength: 60, placeholder: nameOf(layer) }));
+      name.addEventListener("input", () => { if (name.value) layer.name = name.value; else delete layer.name; api.commit(group("name")); });
+      name.addEventListener("change", renderList);
+
+      if (layer.kind === "text") {
+        const text = row("Text", el("input", { type: "text", value: layer.text, maxLength: 40 }));
+        text.addEventListener("input", () => { layer.text = text.value || " "; api.commit(group("text")); });
+        select2("Font", P.FONTS.map(f => [f, f]), layer.font || "pixel", v => { layer.font = v; });
+        colour("Colour", "color", "#ffffff");
+        slider("Outline", "outline", 0, 6, () => layer.outline || 0, v => { layer.outline = v; });
+        colour("Outline colour", "outlineColor", "#000000");
+        slider("Shadow", "shadow", 0, 6, () => layer.shadow || 0, v => { layer.shadow = v; });
+        colour("Shadow colour", "shadowColor", "#000000");
+      }
+      if (placeable(layer)) {
+        select2("Placed on", anchorOptions(), layer.anchor || "sheet", v => { layer.anchor = v; });
+        const wrap = (layer.anchor || "").endsWith(".wrap"), around = wrap ? C.WRAP[layer.anchor.split(".")[0]] : null;
+        if (around) slider("Around the body", "x", 0, around.C, () => Math.round(((layer.x ?? 0.5) * around.w) % around.C), v => { layer.x = v / around.w; });
+        else slider("Left / right %", "x", 0, 100, () => Math.round((layer.x ?? 0.5) * 100), v => { layer.x = v / 100; });
+        slider("Up / down %", "y", 0, 100, () => Math.round((layer.y ?? 0.5) * 100), v => { layer.y = v / 100; });
+        if (layer.kind === "image") slider("Size %", "scale", 2, 300, () => Math.round((layer.scale ?? 1) * 100), v => { layer.scale = v / 100; });
+        else slider("Size (px high)", "size", 4, 64, () => Math.round(layer.size ?? 14), v => { layer.size = v; });
+        slider("Turn", "rot", -180, 180, () => Math.round(layer.rot || 0), v => { layer.rot = v; });
+        if (layer.kind === "image") check("Flip picture", () => layer.mirror, v => { layer.mirror = v; });
+        const fit = el("button", { type: "button", textContent: "Fit to region", title: "Scale to fill the region it is placed on, centred" });
+        fit.disabled = locked;
+        fit.addEventListener("click", () => { if (E.fit(layer, C.sizeOf(layer, api.pictures()))) { api.commit(); renderInspector(); } });
+        form.append(el("span"), fit);
+        check("Also on the other side", () => layer.sym, v => { layer.sym = v; });
+      }
+      if (layer.kind === "fill") {
+        const parts = PARTS[sheetName()];
+        for (const part of parts) {
+          const on = (layer.regions || []).includes(part);
+          check(PART_NAMES[part], () => on, v => {
+            const set = new Set(layer.regions || []);
+            if (v) set.add(part); else set.delete(part);
+            layer.regions = parts.filter(p => set.has(p));
+          });
+        }
+        colour("Colour", "color", "#b03a2e");
+        colour("Accent colour", "color2", "#6e2018");
+        select2("Pattern", RCG.fabric.PATTERNS.map(p => [p, p]), layer.pattern || "Solid", v => { layer.pattern = v; });
+        const band = () => layer.band || [0, 1];
+        slider("From top %", "band0", 0, 99, () => Math.round(band()[0] * 100), v => { layer.band = [Math.min(v / 100, band()[1] - 0.01), band()[1]]; if (layer.band[0] <= 0 && layer.band[1] >= 1) delete layer.band; });
+        slider("To %", "band1", 1, 100, () => Math.round(band()[1] * 100), v => { layer.band = [band()[0], Math.max(v / 100, band()[0] + 0.01)]; if (layer.band[0] <= 0 && layer.band[1] >= 1) delete layer.band; });
+        check("Also on the other side", () => layer.sym, v => { layer.sym = v; });
+      }
+      if (layer.kind === "paint") {
+        form.append(el("span", { textContent: "Strokes" }), el("span", { textContent: `${layer.strokes.length}` }));
+        check("Mirror strokes", () => layer.sym, v => { layer.sym = v; });
+        const clear = el("button", { type: "button", textContent: "Clear strokes", disabled: locked || !layer.strokes.length });
+        clear.addEventListener("click", () => { layer.strokes = []; api.commit(); renderInspector(); });
+        form.append(el("span"), clear);
+      }
+      slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
+      select2("Blend", P.BLENDS.map(b => [b, b]), layer.blend || "normal", v => { layer.blend = v; });
+      box.replaceChildren(form);
+    }
+
+    function render() {
+      if (state.selected && !current()) state.selected = null;
+      renderList();
+      renderInspector();
+      syncTools();
+    }
+
+    // ---- Adding layers -------------------------------------------------------------------------------------
+
+    const adder = (id, make) => $(id).addEventListener("click", () => {
+      const layer = make(api.project(), sheetName());
+      state.selected = layer.id;
+      api.commit();
+      api.refresh();
+      api.redraw();
+    });
+    adder("add-text", (project, sheet) => E.newText(project, sheet, { y: sheet === "pants" ? 0.15 : 0.3 }));
+    adder("add-fill", (project, sheet) => E.newFill(project, sheet, { regions: [sheet === "pants" ? "rleg" : "torso"] }));
+    adder("add-paint", (project, sheet) => E.newPaint(project, sheet, { sym: state.sym }));
+
+    // ---- Tools ---------------------------------------------------------------------------------------------
+
+    const paintTool = () => state.tool !== "move";
+    function syncTools() {
+      document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === state.tool)));
+      const sel = current();
+      $("paint-sym").checked = sel?.kind === "paint" ? !!sel.sym : state.sym;
+      api.flat.style.cursor = paintTool() ? "crosshair" : "default";
+      api.flat.style.touchAction = "none";
+      api.model.style.touchAction = paintTool() || state.drag ? "none" : "pan-y";
+    }
+    document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => {
+      state.tool = b.dataset.tool;
+      if (paintTool()) api.say({ brush: "Brush: drag on the character or the template.", eraser: "Eraser: drag over paint to take it away.", line: "Line: drag from one point to another.", bucket: "Bucket: click to fill a closed shape or an open area." }[state.tool]);
+      else api.say("");
+      syncTools();
+      api.redraw();
+    }));
+    $("paint-sym").addEventListener("change", e => {
+      const sel = current();
+      if (sel?.kind === "paint" && !sel.locked) { sel.sym = e.target.checked; api.commit(); renderInspector(); }
+      else state.sym = e.target.checked;
+    });
+
+    // ---- Points under the pointer --------------------------------------------------------------------------
+
+    const frac = (e, canvas) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+    const flatPoint = e => { const [u, v] = frac(e, api.flat); return [u * W, v * H]; };
+    // A hit on a face of this sheet, from the template or from the character.
+    function hitOn(e, kind) {
+      if (kind === "flat") { const [sx, sy] = flatPoint(e); return E.locate(sheetName(), sx, sy); }
+      const opts = api.pickOpts();
+      if (!opts) return null;
+      const [u, v] = frac(e, api.model), got = E.pick(opts, u * opts.width, v * opts.height);
+      if (!got || got.sx == null || !got.sheets.includes(sheetName())) return null;
+      return E.locate(sheetName(), got.sx, got.sy);
+    }
+
+    // The top picture or text layer with paint under the sheet point, or null.
+    function layerAt(sx, sy) {
+      const project = api.project(), name = sheetName(), all = project.sheets[name];
+      for (let i = all.length - 1; i >= 0; i--) {
+        const layer = all[i];
+        if (layer.hidden || !placeable(layer)) continue;
+        const data = api.composer.layerPixels(layer, name, project, api.pictures(), api.hooks);
+        const x = Math.floor(sx), y = Math.floor(sy);
+        if (data && x >= 0 && y >= 0 && x < W && y < H && data[(y * W + x) * 4 + 3] > 8) return layer;
+      }
+      return null;
+    }
+
+    // ---- Moving, scaling and turning ----------------------------------------------------------------------
+
+    // The selected layer's box on the flat sheet: centre, size and turn, for the handles.
+    function boxOf(layer) {
+      const size = C.sizeOf(layer, api.pictures());
+      if (!size) return null;
+      const [cx, cy] = E.centerOnSheet(layer), a = ((layer.rot || 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+      const at = (x, y) => [cx + x * cos - y * sin, cy + x * sin + y * cos];
+      return { cx, cy, size, at };
+    }
+    const screenPx = () => W / (api.flat.getBoundingClientRect().width || W);
+
+    function handleAt(layer, sx, sy) {
+      const b = boxOf(layer), px = screenPx();
+      if (!b) return null;
+      const near = ([x, y], r) => Math.hypot(sx - x, sy - y) <= r * px;
+      if (near(b.at(0, -b.size.h / 2 - TURN_HANDLE * px), HANDLE)) return "turn";
+      for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (near(b.at((i * b.size.w) / 2, (j * b.size.h) / 2), HANDLE)) return "scale";
+      return null;
+    }
+
+    function startMove(layer, hit, sx, sy) {
+      const center = E.centerOf(layer), here = E.toLayerSpace(layer, hit, center) || E.linearSpace(layer, sx, sy);
+      return { mode: "move", layer, grab: [center[0] - here[0], center[1] - here[1]] };
+    }
+
+    function dragMove(d, hit, sx, sy) {
+      const layer = d.layer, near = E.centerOf(layer);
+      const here = hit ? E.toLayerSpace(layer, hit, near) : E.linearSpace(layer, sx, sy);
+      if (!here) return;
+      E.setCenter(layer, here[0] + d.grab[0], here[1] + d.grab[1]);
+    }
+
+    function dragHandle(d, sx, sy, e) {
+      const layer = d.layer, [cx, cy] = d.center;
+      if (d.mode === "scale") {
+        const f = Math.max(0.02, Math.hypot(sx - cx, sy - cy) / d.dist);
+        if (layer.kind === "image") layer.scale = Math.max(0.01, Math.round(d.start * f * 1000) / 1000);
+        else layer.size = Math.min(128, Math.max(4, Math.round(d.start * f * 10) / 10));
+      } else {
+        let rot = d.start + ((Math.atan2(sy - cy, sx - cx) - d.angle) * 180) / Math.PI;
+        rot = ((((rot + 180) % 360) + 360) % 360) - 180;
+        layer.rot = Math.round((e.shiftKey ? Math.round(rot / 15) * 15 : rot) * 10) / 10;
+      }
+    }
+
+    // ---- Painting ------------------------------------------------------------------------------------------
+
+    function startStroke(hit) {
+      let layer = current();
+      if (layer && layer.kind !== "paint") layer = null;
+      if (layer?.locked) { api.say("That paint layer is locked."); return null; }
+      const p = E.stropoint(hit);
+      if (!p) return null;
+      if (!layer) { layer = E.newPaint(api.project(), sheetName(), { sym: state.sym }); state.selected = layer.id; }
+      const color = $("paint-color").value, size = +$("paint-size").value, tool = { brush: "brush", eraser: "eraser", line: "line", bucket: "fill" }[state.tool];
+      const stroke = { tool, part: p.part, size, pts: tool === "line" ? [p.pt, p.pt.slice()] : [p.pt] };
+      if (tool !== "eraser") stroke.color = color;
+      if (tool === "fill") delete stroke.size;
+      E.addStroke(layer, stroke);
+      return { mode: "paint", layer, stroke };
+    }
+
+    function dragStroke(d, hit) {
+      const p = hit && E.stropoint(hit, d.stroke.pts[d.stroke.pts.length - 1]);
+      if (!p || p.part !== d.stroke.part || d.stroke.tool === "fill") return;
+      const pts = d.stroke.pts, last = pts[pts.length - 1];
+      if (d.stroke.tool === "line") pts[1] = p.pt;
+      else if (Math.hypot(p.pt[0] - last[0], p.pt[1] - last[1]) >= 0.75) pts.push(p.pt);
+    }
+
+    // ---- Pointer events ------------------------------------------------------------------------------------
+
+    function finish() {
+      const d = state.drag;
+      state.drag = null;
+      if (!d) return;
+      api.commit();
+      render();
+      api.redraw();
+    }
+
+    // Keep getting the pointer's events while it is dragged off the canvas (not every pointer can be captured).
+    const capture = e => { try { e.target.setPointerCapture(e.pointerId); } catch { /* fine */ } };
+
+    function down(e, kind) {
+      const hit = hitOn(e, kind);
+      if (paintTool()) {
+        const d = hit && startStroke(hit);
+        if (!d) return true;
+        state.drag = d;
+        capture(e);
+        api.update();
+        if (d.stroke.tool === "fill") finish();
+        return true;
+      }
+      const sel = current(), [sx, sy] = kind === "flat" ? flatPoint(e) : (hit ? [hit.sx, hit.sy] : [NaN, NaN]);
+      if (kind === "flat" && placeable(sel) && !sel.locked) {
+        const handle = handleAt(sel, sx, sy), b = handle && boxOf(sel);
+        if (handle) {
+          const center = [b.cx, b.cy];
+          state.drag = { mode: handle, layer: sel, center, dist: Math.hypot(sx - b.cx, sy - b.cy) || 1, angle: Math.atan2(sy - b.cy, sx - b.cx), start: handle === "scale" ? (sel.kind === "image" ? sel.scale ?? 1 : sel.size) : sel.rot || 0 };
+          capture(e);
+          return true;
+        }
+      }
+      if (!hit) { if (kind === "flat" && state.selected) select(null); return kind === "flat"; }
+      const layer = layerAt(sx, sy);
+      if (!layer) { if (kind === "flat") { select(null); return true; } return false; }
+      if (layer.id !== state.selected) select(layer);
+      if (!layer.locked) {
+        state.drag = startMove(layer, hit, sx, sy);
+        capture(e);
+      } else api.say("That layer is locked.");
+      return true;
+    }
+
+    function move(e, kind) {
+      const d = state.drag;
+      if (!d) return false;
+      const hit = hitOn(e, kind), [sx, sy] = kind === "flat" ? flatPoint(e) : (hit ? [hit.sx, hit.sy] : [NaN, NaN]);
+      if (d.mode === "paint") dragStroke(d, hit);
+      else if (d.mode === "move") { if (hit || kind === "flat") dragMove(d, hit, sx, sy); }
+      else dragHandle(d, sx, sy, e);
+      api.update();
+      return true;
+    }
+
+    api.flat.addEventListener("pointerdown", e => { if (e.button === 0 && down(e, "flat")) e.preventDefault(); });
+    api.flat.addEventListener("pointermove", e => move(e, "flat"));
+    api.flat.addEventListener("pointerup", finish);
+    api.flat.addEventListener("pointercancel", finish);
+
+    // ---- The handles, drawn on the flat sheet --------------------------------------------------------------
+
+    function drawOverlay(ctx) {
+      const layer = current();
+      if (!placeable(layer) || layer.hidden) return;
+      const b = boxOf(layer);
+      if (!b) return;
+      const px = screenPx(), { w, h } = b.size;
+      ctx.save();
+      ctx.lineWidth = 1.5 * px;
+      ctx.strokeStyle = layer.locked ? "#f0b429" : "#ffffff";
+      ctx.setLineDash([5 * px, 3 * px]);
+      ctx.beginPath();
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([i, j], n) => { const [x, y] = b.at((i * w) / 2, (j * h) / 2); if (n) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.closePath();
+      ctx.stroke();
+      if (!layer.locked) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#7c6cff";
+        for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const [x, y] = b.at((i * w) / 2, (j * h) / 2);
+          ctx.fillRect(x - 4 * px, y - 4 * px, 8 * px, 8 * px);
+          ctx.strokeRect(x - 4 * px, y - 4 * px, 8 * px, 8 * px);
+        }
+        const [tx, ty] = b.at(0, -h / 2 - TURN_HANDLE * px), [ex, ey] = b.at(0, -h / 2);
+        ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(tx, ty); ctx.stroke();
+        ctx.beginPath(); ctx.arc(tx, ty, 5 * px, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    return { render, select, drawOverlay, current, state,
+      /** The character's pointer events: true when the editor used the event (so the character does not turn). */
+      modelDown: e => down(e, "model"),
+      modelMove: e => move(e, "model"),
+      modelUp: finish,
+      busy: () => !!state.drag,
+      paintTool };
+  }
+
+  RCG.editorUI = { create };
+})(globalThis.RCG || (globalThis.RCG = {}));

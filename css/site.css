@@ -69,11 +69,27 @@ figure { margin: 0; width: 100%; background: radial-gradient(circle at 50% 35%, 
   border-radius: 6px; padding: 5px 8px; }
 .editor input[type="range"] { width: 100%; accent-color: var(--accent); }
 
-#custom { display: grid; gap: 8px; width: 100%; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-#custom .item .pick { cursor: default; }
-#custom .pick img { width: 56px; height: 56px; object-fit: contain; flex: none; }
-#custom .pick b { overflow-wrap: anywhere; }
-#custom .pick button { margin-left: auto; padding: 6px 10px; font-size: 12.5px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; }
+.tools button { padding: 7px 11px; font-size: 13px; }
+.tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tools input[type="color"] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+.tools input[type="range"] { width: 80px; accent-color: var(--accent); }
+
+.section .body .row { justify-content: flex-start; }
+.section .layer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; width: 100%; }
+.layer { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+.layer.selected { border-color: var(--accent); }
+.layer.off .name { opacity: .5; }
+.layer button { padding: 4px 8px; font-size: 12px; font-weight: 500; }
+.layer button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.layer .name { flex: 1 1 120px; min-width: 0; text-align: left; border: 0; background: none; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.layer .name small { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: 12px; }
+.layer.empty { color: var(--muted); border-style: dashed; font-size: 13px; }
+.inspector { width: 100%; }
+.inspector .editor { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.editor input[type="checkbox"] { justify-self: start; width: 18px; height: 18px; accent-color: var(--accent); }
+.editor button { padding: 6px 10px; font-size: 12.5px; justify-self: start; }
+#flat { touch-action: none; }
 
 @media (max-width: 820px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 16px; }

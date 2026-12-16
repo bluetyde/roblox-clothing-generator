@@ -9,8 +9,10 @@
   const FORMAT = "roblox-clothing-creator", VERSION = 1;
   const SHEETS = ["shirt", "pants", "tshirt"];
   const RIGS = ["r6", "r15"];
-  // `garment` and `image` are drawn today. The rest are reserved: they validate, and compose skips them.
+  // `garment`, `image`, `fill`, `text` and `paint` are drawn today. `detail` and `shade` are reserved: they validate, and compose skips them.
   const KINDS = ["garment", "image", "fill", "detail", "text", "paint", "shade"];
+  const FONTS = ["pixel", "bold", "wide"];
+  const TOOLS = ["brush", "eraser", "line", "fill"];
   const BLENDS = ["normal", "multiply", "screen", "overlay"];
   const isHex = v => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
   const isNum = v => typeof v === "number" && Number.isFinite(v);
@@ -139,7 +141,8 @@
 
   // ---- Validation ----------------------------------------------------------------------------------------
 
-  const anchorsOf = sheet => ["sheet", ...(PARTS[sheet] || PARTS.shirt).flatMap(part => Object.keys(RECTS[part]).map(face => `${part}.${face}`))];
+  // Where a layer can sit: the whole sheet, one face ("torso.front"), or the strip around a part ("torso.wrap").
+  const anchorsOf = sheet => ["sheet", ...(PARTS[sheet] || PARTS.shirt).flatMap(part => [...Object.keys(RECTS[part]), "wrap"].map(face => `${part}.${face}`))];
 
   /** Everything wrong with a project, as [{ path, message }]. An empty list means it is good. */
   function validate(project) {
@@ -170,8 +173,14 @@
         if (layer.hidden !== undefined && typeof layer.hidden !== "boolean") bad(`${at}.hidden`, "must be true or false");
         if (layer.opacity !== undefined && !(isNum(layer.opacity) && layer.opacity >= 0 && layer.opacity <= 1)) bad(`${at}.opacity`, "must be a number from 0 to 1");
         if (layer.blend !== undefined && !BLENDS.includes(layer.blend)) bad(`${at}.blend`, `unknown blend ${JSON.stringify(layer.blend)}; use ${BLENDS.join(", ")}`);
+        if (layer.locked !== undefined && typeof layer.locked !== "boolean") bad(`${at}.locked`, "must be true or false");
+        if (layer.name !== undefined && !(typeof layer.name === "string" && layer.name.length <= 60)) bad(`${at}.name`, "must be text of 60 characters or fewer");
+        if (layer.sym !== undefined && typeof layer.sym !== "boolean") bad(`${at}.sym`, "must be true or false");
         if (layer.kind === "garment") checkGarment(layer, sheet, at, bad);
         if (layer.kind === "image") checkImage(layer, sheet, at, bad, images);
+        if (layer.kind === "text") checkText(layer, sheet, at, bad);
+        if (layer.kind === "fill") checkFill(layer, sheet, at, bad);
+        if (layer.kind === "paint") checkPaint(layer, sheet, at, bad);
       });
     }
     return errors;
@@ -205,6 +214,53 @@
     if (layer.mirror !== undefined && typeof layer.mirror !== "boolean") bad(`${at}.mirror`, "must be true or false");
   }
 
+  const partsOf = sheet => PARTS[sheet === "tshirt" ? "shirt" : sheet];
+
+  function checkPlace(layer, sheet, at, bad) {
+    const anchors = anchorsOf(sheet === "tshirt" ? "shirt" : sheet);
+    if (layer.anchor !== undefined && !anchors.includes(layer.anchor)) bad(`${at}.anchor`, `unknown anchor ${JSON.stringify(layer.anchor)}; use ${anchors.join(", ")}`);
+    for (const k of ["x", "y", "rot"]) if (layer[k] !== undefined && !isNum(layer[k])) bad(`${at}.${k}`, "must be a number");
+    if (layer.mirror !== undefined && typeof layer.mirror !== "boolean") bad(`${at}.mirror`, "must be true or false");
+  }
+
+  function checkText(layer, sheet, at, bad) {
+    if (typeof layer.text !== "string" || !layer.text.length || layer.text.length > 40) bad(`${at}.text`, "must be 1 to 40 characters");
+    if (layer.font !== undefined && !FONTS.includes(layer.font)) bad(`${at}.font`, `unknown font ${JSON.stringify(layer.font)}; use ${FONTS.join(", ")}`);
+    if (layer.size !== undefined && !(isNum(layer.size) && layer.size >= 4 && layer.size <= 128)) bad(`${at}.size`, "must be a number from 4 to 128");
+    for (const k of ["color", "outlineColor", "shadowColor"]) if (layer[k] !== undefined && !isHex(layer[k])) bad(`${at}.${k}`, "must be a colour like #2d4a6b");
+    for (const k of ["outline", "shadow"]) if (layer[k] !== undefined && !(isNum(layer[k]) && layer[k] >= 0 && layer[k] <= 8)) bad(`${at}.${k}`, "must be a number from 0 to 8");
+    checkPlace(layer, sheet, at, bad);
+  }
+
+  function checkFill(layer, sheet, at, bad) {
+    const parts = partsOf(sheet), known = [...parts, ...parts.flatMap(part => Object.keys(RECTS[part]).map(face => `${part}.${face}`))];
+    // A fill with no regions or no colour yet is allowed (it paints nothing); what is given must be right.
+    if (layer.regions !== undefined && !Array.isArray(layer.regions)) bad(`${at}.regions`, "must list the regions to fill, such as torso or rarm.front");
+    else (layer.regions || []).forEach((r, i) => { if (!known.includes(r)) bad(`${at}.regions[${i}]`, `unknown region ${JSON.stringify(r)}; use ${known.join(", ")}`); });
+    if (layer.color !== undefined && !isHex(layer.color)) bad(`${at}.color`, "must be a colour like #2d4a6b");
+    if (layer.color2 !== undefined && !isHex(layer.color2)) bad(`${at}.color2`, "must be a colour like #2d4a6b");
+    if (layer.pattern !== undefined && !PATTERNS.includes(layer.pattern)) bad(`${at}.pattern`, `unknown pattern ${JSON.stringify(layer.pattern)}; use ${PATTERNS.join(", ")}`);
+    const band = layer.band;
+    if (band !== undefined && !(Array.isArray(band) && band.length === 2 && band.every(isNum) && band[0] >= 0 && band[1] <= 1 && band[0] < band[1])) bad(`${at}.band`, "must be [top, bottom] as fractions of the part's height, such as [0.8, 1]");
+  }
+
+  function checkPaint(layer, sheet, at, bad) {
+    if (!Array.isArray(layer.strokes)) return bad(`${at}.strokes`, "must be a list of strokes");
+    const parts = partsOf(sheet);
+    layer.strokes.forEach((st, i) => {
+      const here = `${at}.strokes[${i}]`;
+      if (!st || typeof st !== "object") return bad(here, "a stroke must be an object");
+      if (!TOOLS.includes(st.tool)) bad(`${here}.tool`, `unknown tool ${JSON.stringify(st.tool)}; use ${TOOLS.join(", ")}`);
+      if (!parts.includes(st.part)) bad(`${here}.part`, `unknown part ${JSON.stringify(st.part)}; use ${parts.join(", ")}`);
+      if (st.tool !== "eraser" && !isHex(st.color)) bad(`${here}.color`, "must be a colour like #2d4a6b");
+      if (st.size !== undefined && !(isNum(st.size) && st.size > 0 && st.size <= 128)) bad(`${here}.size`, "must be a number from 0 to 128");
+      if (st.tol !== undefined && !(isNum(st.tol) && st.tol >= 0 && st.tol <= 255)) bad(`${here}.tol`, "must be a number from 0 to 255");
+      const want = st.tool === "line" ? 2 : st.tool === "fill" ? 1 : 0;
+      if (!Array.isArray(st.pts) || !st.pts.length || (want && st.pts.length !== want) || !st.pts.every(q => Array.isArray(q) && q.length === 2 && q.every(isNum)))
+        bad(`${here}.pts`, want ? `must be ${want} point${want > 1 ? "s" : ""} as [s, d]` : "must be a list of points as [s, d]");
+    });
+  }
+
   // ---- Files and old saves -------------------------------------------------------------------------------
 
   const toJSON = project => JSON.stringify(project, null, 1) + "\n";
@@ -235,7 +291,7 @@
   const clone = copy;
 
   RCG.project = {
-    FORMAT, VERSION, SHEETS, KINDS, BLENDS, ProjectError,
+    FORMAT, VERSION, SHEETS, KINDS, BLENDS, FONTS, TOOLS, ProjectError,
     blank, create, validate, migrate, toJSON, fromJSON, clone, fromState,
     newId, wear, setParam, paramsOf, find, garmentLayers, addLayer, levelOf, setLevel, replaceGarments, anchorsOf,
   };
