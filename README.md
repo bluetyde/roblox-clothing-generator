@@ -15,7 +15,7 @@ Pick garments, colour them, see them on a block character, and download the PNGs
 ## Limits
 
 - Classic clothing only. It does not make 3D (layered) clothing, which needs meshes.
-- The preview shows the six-part block body (R6) or the default blocky R15 body, measured in Roblox Studio (`docs/WRAPPING.md`). The R15 arms have Roblox's bevelled edges, sloped ends and wrist groove, and the R15 head is Roblox's default head size. Other body types wrap the same template differently, so check in Roblox Studio before you upload.
+- The preview shows the six-part block body (R6) or the default blocky R15 body, measured in Roblox Studio (`docs/WRAPPING.md`). The R15 body has Roblox's bevelled edges, sloped ends and the grooves at the waist, wrists and ankles, and the R15 head is Roblox's default head size. Other body types wrap the same template differently, so check in Roblox Studio before you upload.
 - Nothing here has been uploaded to Roblox yet.
 
 ## How it is put together
