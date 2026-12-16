@@ -14,11 +14,21 @@
   const kindOf = name => (/\.png$/i.test(name) ? "png" : /\.pdn$/i.test(name) ? "pdn" : "other");
   const baseName = path => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
 
-  /** "shirt" for a name ending in "+" or holding "[+]", "pants" for "-" or "[-]", else null. */
-  function sheetFromName(name) {
+  /** A name with the spaces around "+" and "-" removed, lower case: "Field Coat - (Worn)" and "field coat-(worn)" compare equal. */
+  const signKey = base => base.toLowerCase().replace(/\s*([+-])\s*/g, "$1");
+
+  /** "shirt" for a name ending in "+" or holding "[+]", "pants" for "-" or "[-]", else null. A sign in the middle of a name
+   *  ("Field Coat - (Worn)") counts only when `twins` (signKey of every name in the same folder) holds the same name with the
+   *  opposite sign: on its own a mid-name dash is nearly always a separator ("Jacket - Edited") and a plus means "and". */
+  function sheetFromName(name, twins) {
     const base = name.replace(/\.[^.]+$/, "").trim();
     if (/\[\+\]/.test(base) || /\+$/.test(base)) return "shirt";
     if (/\[-\]/.test(base) || /-$/.test(base)) return "pants";
+    if (!twins) return null;
+    for (const m of base.matchAll(/(^|[\s(\[])([+-])(?=$|[\s)\](])/g)) {
+      const at = m.index + m[1].length, other = m[2] === "+" ? "-" : "+";
+      if (twins.has(signKey(base.slice(0, at) + other + base.slice(at + 1)))) return m[2] === "+" ? "shirt" : "pants";
+    }
     return null;
   }
 
@@ -151,6 +161,7 @@
       }
       if (gen !== generation) return null;
       items = found.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+      twinCache.clear();
       const name = [...new Set(names)].length === 1 ? names[0] : `${names.length} files`;
       // A sheet belongs to one pack: opening a different pack drops it (a sheet loaded before the first pack is kept).
       if (packName && name !== packName && packSheet) { packSheet = null; sheetName.textContent = "none"; clearSheet.disabled = true; }
@@ -181,6 +192,11 @@
     clearSheet.addEventListener("click", () => { packSheet = null; sheetName.textContent = "none"; clearSheet.disabled = true; refreshBadges(); });
 
     const sheetsForBadge = () => (packSheet ? [packSheet] : []);
+    const twinCache = new Map();   // folder -> signKey of each name in it, for sheetFromName
+    function twinsIn(dir) {
+      if (!twinCache.has(dir)) twinCache.set(dir, new Set(items.filter(i => i.dir === dir).map(i => signKey(i.title))));
+      return twinCache.get(dir);
+    }
     function codedBy(counts) { return counts ? sheetsForBadge().find(s => isCoded(counts, s)) : null; }
     function refreshBadges() {
       for (const it of items) if (it.tile && it.counts) markCoded(it);
@@ -201,7 +217,7 @@
     }
 
     function tileFor(it) {
-      const def = sheetFromName(it.title) || api.garment(), buttons = [];
+      const def = sheetFromName(it.title, twinsIn(it.dir)) || api.garment(), buttons = [];
       const thumb = el("div", { className: "thumb" }, it.thumb || el("span", { className: "note", textContent: it.kind === "other" ? "not a picture" : "..." }),
         el("span", { className: "badge", textContent: "coded", hidden: true }));
       const tile = el("li", { className: `pack-tile${it.kind === "other" ? " other" : ""}`, title: it.path },
@@ -362,5 +378,5 @@
     return panel;
   }
 
-  RCG.packs = { kindOf, sheetFromName, colorCounts, isCoded, ensureSheet, chooseCodes, parseSheet, create };
+  RCG.packs = { kindOf, sheetFromName, signKey, colorCounts, isCoded, ensureSheet, chooseCodes, parseSheet, create };
 })(globalThis.RCG || (globalThis.RCG = {}));
