@@ -29,6 +29,13 @@
 
   let project = load();
   let history = RCG.history.create(project);
+  // Interface choices that are not part of the project (kept per browser). "?preview=old" draws with the old canvas preview.
+  const UI_KEY = "roblox-clothing-generator-ui";
+  const oldPreview = new URLSearchParams(globalThis.location?.search).get("preview") === "old";
+  const ui = (() => {
+    try { const saved = JSON.parse(localStorage.getItem(UI_KEY)); return { rig: saved && saved.rig === "r15" ? "r15" : "r6" }; } catch { return { rig: "r6" }; }
+  })();
+  const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch { /* private mode: fine */ } };
   const view = { kind: "model", yaw: 25, pitch: 0.16, guides: false, garment: "shirt" };
   const composite = { shirt: newCanvas(), pants: newCanvas() };
   const composer = C.create();
@@ -132,17 +139,25 @@
     drawView();
   }
 
+  const sheetsForRaster = () => ({ shirt: { width: W, height: H, data: sheets.shirt }, pants: { width: W, height: H, data: sheets.pants } });
+
   function drawView() {
     const model = view.kind === "model";
     $("model-box").hidden = !model;
     $("flat-box").hidden = model;
     $("angles").hidden = !model;
+    $("rig-switch").hidden = !model;
     $("guides-label").hidden = model;
     if (model) {
       const canvas = $("model"), ratio = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.round((canvas.clientWidth || 400) * ratio), height = Math.round((canvas.clientHeight || 500) * ratio);
       if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-      preview.draw(canvas, { yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch, skin: project.skin, ...composite });
+      if (oldPreview) preview.draw(canvas, { yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch, skin: project.skin, ...composite });
+      else if (sheets) {
+        const frame = RCG.raster.render({ rig: RCG.rigs[ui.rig], sheets: sheetsForRaster(), skin: project.skin, yaw: (view.yaw * Math.PI) / 180,
+          pitch: view.pitch, width, height });
+        canvas.getContext("2d").putImageData(new ImageData(frame.data, width, height), 0, 0);
+      }
     } else {
       const ctx = $("flat").getContext("2d");
       ctx.clearRect(0, 0, W, H);
@@ -398,11 +413,36 @@
     say(`Saved ${files.length} layer${files.length === 1 ? "" : "s"}.`);
   }
 
+  // 36 frames, one every 10 degrees, 512x512, 83 ms each, looping. Returns the WebP bytes.
+  async function buildTurntable(onFrame) {
+    if (!RCG.webp) throw new Error("The WebP encoder didn't load.");
+    render();
+    const size = 512, count = 36, frames = [], set = sheetsForRaster();
+    for (let i = 0; i < count; i++) {
+      frames.push(RCG.raster.render({ rig: RCG.rigs[ui.rig], sheets: set, skin: project.skin, yaw: (i * 2 * Math.PI) / count, pitch: 0,
+        width: size, height: size }).data);
+      if (onFrame) onFrame(i + 1, count);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    return RCG.webp.animate(frames, size, size, { durationMs: 83, loop: 0 });
+  }
+
+  async function downloadTurntable() {
+    const button = $("dl-turntable");
+    button.disabled = true;
+    try {
+      const bytes = await buildTurntable((n, of) => say(`Making the turntable: frame ${n} of ${of}...`));
+      saveBlob(new Blob([bytes], { type: "image/webp" }), "spin.webp");
+      say(`Saved spin.webp (${(bytes.length / 1048576).toFixed(2)} MB, 36 frames, ${ui.rig.toUpperCase()}).`);
+    } finally { button.disabled = false; }
+  }
+
   const guard = action => () => action().catch(e => say(e.message));
   $("dl-shirt").addEventListener("click", guard(() => downloadGarment("shirt")));
   $("dl-pants").addEventListener("click", guard(() => downloadGarment("pants")));
   $("dl-tshirt").addEventListener("click", guard(downloadTshirt));
   $("dl-layers").addEventListener("click", guard(downloadLayers));
+  $("dl-turntable").addEventListener("click", guard(downloadTurntable));
 
   // The project file: everything, pictures included.
   $("save-project").addEventListener("click", () => {
@@ -455,6 +495,9 @@
     update();
   }));
   all("[data-yaw]").forEach(b => b.addEventListener("click", () => { view.yaw = +b.dataset.yaw; drawView(); }));
+  const markRig = () => all("[data-rig]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.rig === ui.rig)));
+  all("[data-rig]").forEach(b => b.addEventListener("click", () => { ui.rig = b.dataset.rig; saveUi(); markRig(); drawView(); }));
+  markRig();
   $("guides").addEventListener("change", e => { view.guides = e.target.checked; drawView(); });
   $("shading").addEventListener("change", e => { project.shading = e.target.checked; commit(); });
 
@@ -512,6 +555,7 @@
     view.yaw += turn;
     drawView();
   });
+  RCG.page = { buildTurntable, drawView, view, ui, get project() { return project; } };
   new ResizeObserver(() => { if (view.kind === "model") drawView(); }).observe($("model-box"));
 
   (async function start() {

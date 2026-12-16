@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RUNNING</title>
+<script defer src="../../js/template.js"></script>
+<script defer src="../../js/fabric.js"></script>
+<script defer src="../../js/items.js"></script>
+<script defer src="../../js/outfit.js"></script>
+<script defer src="../../js/project.js"></script>
+<script defer src="../../js/compose.js"></script>
+<script defer src="../../js/preview.js"></script>
+<script defer src="../../js/rigs.js"></script>
+<script defer src="../../js/raster.js"></script>
+<style>body{font:14px monospace;margin:1em}</style>
+</head>
+<body>
+<h3>Old canvas preview vs raster.js, R6, front view, same outfit and size</h3>
+<p>Open this page in a browser. The outfit is random with a fixed seed. Numbers are printed below and in the title.</p>
+<pre id="out"></pre>
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+  const R = RCG, { W, H } = R.template;
+  let seed = 12345;
+  Math.random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const outfit = R.outfit.create();
+  R.outfit.randomize(outfit);
+  const project = R.project.fromState({ ...outfit, skin: "#d9a47e", shading: true }, R.project.create());
+  const hooks = { draw(item, kit, geom) {
+    const c = Object.assign(document.createElement("canvas"), { width: geom.width, height: geom.height }), ctx = c.getContext("2d");
+    ctx.setTransform(geom.scale, 0, 0, geom.scale, -geom.ox * geom.scale, -geom.oy * geom.scale);
+    item.draw(ctx, kit);
+    return ctx.getImageData(0, 0, geom.width, geom.height).data;
+  } };
+  const sheets = R.compose.create().render(project, {}, hooks);
+  const composite = {};
+  for (const g of ["shirt", "pants"]) {
+    composite[g] = Object.assign(document.createElement("canvas"), { width: W, height: H });
+    composite[g].getContext("2d").putImageData(new ImageData(sheets[g], W, H), 0, 0);
+  }
+  const out = [];
+  for (const [w, h] of [[400, 500], [800, 1000]]) {
+    const old = Object.assign(document.createElement("canvas"), { width: w, height: h });
+    R.preview.draw(old, { yaw: 0, pitch: 0, skin: project.skin, ...composite });
+    const a = old.getContext("2d").getImageData(0, 0, w, h).data;
+    const b = R.raster.render({ rig: R.rigs.r6, sheets: { shirt: { width: W, height: H, data: sheets.shirt }, pants: { width: W, height: H, data: sheets.pants } },
+      skin: project.skin, yaw: 0, pitch: 0, width: w, height: h }).data;
+    let sil = 0, silOld = 0, silNew = 0, inside = 0, maxd = 0, over1 = 0, shadowDiff = 0;
+    const where = {};
+    for (let i = 0; i < w * h; i++) {
+      const o = i * 4, ao = a[o + 3] === 255, an = b[o + 3] === 255;
+      if (ao) silOld++; if (an) silNew++;
+      if (ao !== an) { sil++; const k = `${ao ? "old only" : "new only"} y${Math.floor(i / w / 50) * 50}`; where[k] = (where[k] || 0) + 1; }
+      if (Math.abs(a[o + 3] - b[o + 3]) > 1 && !ao && !an) shadowDiff++;
+      if (ao && an) {
+        inside++;
+        const d = Math.max(Math.abs(a[o] - b[o]), Math.abs(a[o + 1] - b[o + 1]), Math.abs(a[o + 2] - b[o + 2]));
+        if (d > maxd) maxd = d;
+        if (d > 1) over1++;
+      }
+    }
+    out.push(`${w}x${h}: opaque pixels old ${silOld}, new ${silNew}; silhouette mismatches (opaque in one only) ${sil}; both opaque ${inside}; max channel diff ${maxd}; pixels differing by more than 1: ${over1}; shadow-alpha pixels differing by more than 1: ${shadowDiff}`);
+    out.push("  where: " + JSON.stringify(where));
+  }
+  document.getElementById("out").textContent = out.join("\n");
+  document.title = "DONE";
+});
+</script>
+</body>
+</html>

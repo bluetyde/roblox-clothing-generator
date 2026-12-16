@@ -15,6 +15,9 @@
 <script src="js/compose.js" defer></script>
 <script src="js/history.js" defer></script>
 <script src="js/preview.js" defer></script>
+<script src="js/rigs.js" defer></script>
+<script src="js/raster.js" defer></script>
+<script src="js/webp.js" defer></script>
 <script src="js/zip.js" defer></script>
 <script src="js/main.js" defer></script>
 </head>
@@ -32,6 +35,7 @@
     <button type="button" class="primary" id="dl-shirt">Download shirt</button>
     <button type="button" class="primary" id="dl-pants">Download pants</button>
     <button type="button" id="dl-tshirt" title="The front graphics and logos as a 512×512 classic T-shirt image">T-shirt image</button>
+    <button type="button" id="dl-turntable" title="A 36-frame spinning picture of the character, 512x512, as an animated WebP">Turntable (WebP)</button>
     <button type="button" id="dl-layers" title="Every item on the current garment as its own 585×559 PNG, numbered from the bottom up">Layers .zip</button>
   </div>
 </header>
@@ -48,6 +52,10 @@
     <figure id="flat-box" hidden>
       <canvas id="flat" width="585" height="559" role="img" aria-label="Flat template"></canvas>
     </figure>
+    <div class="switch" id="rig-switch" role="group" aria-label="Character type">
+      <button type="button" data-rig="r6" aria-pressed="true" title="Classic blocky R6 body">R6</button>
+      <button type="button" data-rig="r15" aria-pressed="false" title="R15 body: the arms and legs have joints">R15</button>
+    </div>
     <div class="row" id="angles">
       <button type="button" data-yaw="0">Front</button>
       <button type="button" data-yaw="90">Right side</button>
