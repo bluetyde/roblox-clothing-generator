@@ -79,6 +79,8 @@ Exit 0 and a layer count on success; exit 1 for a file it cannot read, with the 
 
 **Base colour.** A coded asset is often see-through inside the garment, because the user's own colour goes there. A picture layer on the whole sheet, with a 585x559 picture, can have a **Base colour** (`"base": "#rrggbb"`): inside the template's faces, every pixel that a code did not clear gets that colour under it. Pixels that a code made "hide" stay clear, so lower layers show through (for example a coat's opening). Outside the faces nothing changes. On any other picture or anchor the base is ignored, and the checks say so.
 
+**Fabric texture under the base colour.** A layer that has a base colour can also have a `"texture": "img:<key>"` (any picture in the project), `"textureBlend"` (`multiply` by default, `overlay` or `normal`) and `"textureOpacity"` (0 to 1, default 1). The texture tiles from the sheet's top-left at its own size, so a 585x559 texture lines up 1:1 with the template. It is blended over the base colour first (and mixed back by its opacity and its own alpha), then the picture and its code overlays go on top, as before. Without a base colour the texture is ignored, and the checks say so. In the page, use the Texture rows under "Fill the inside"; the Texture... button adds a picture file as the texture.
+
 `node tools/rcg.mjs codes picture.png` prints a starter sheet for a picture. See `node tools/rcg.mjs list` for the format.
 
 ## Asset packs

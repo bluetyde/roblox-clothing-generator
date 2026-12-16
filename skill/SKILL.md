@@ -90,6 +90,9 @@ body's symmetry, not a flip of the sheet.
   `node tools/rcg.mjs codes picture.png` prints a starter sheet.
   An image layer on the whole sheet (anchor "sheet" or none) with a 585x559 picture may have `"base": "#rrggbb"`:
   inside the template faces it puts that colour under the picture; pixels a code hid stay clear. Ignored otherwise.
+  With a base, `"texture": "img:<key>"` (a project picture, tiled from the sheet's top-left at its own size),
+  `"textureBlend"` (`multiply` default, `overlay`, `normal`) and `"textureOpacity"` (0 to 1, default 1) lay a fabric
+  texture over the base colour, under the picture. Example: `"base": "#2d4a6b", "texture": "img:denim", "textureBlend": "multiply", "textureOpacity": 0.6`
 - **fill**: a colour or pattern on regions (a part such as `torso`, or a face such as `rarm.front`). `band` is
   `[top, bottom]` as fractions of the part height. `color2` is the second colour of a pattern. Pattern sizes are
   fixed: `Stripes` are 12-pixel horizontal bands, `Vertical stripes` 16-pixel columns, `Pinstripe` a 1-pixel line

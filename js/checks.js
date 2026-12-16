@@ -167,6 +167,11 @@
         if ((layer.anchor || "sheet") !== "sheet" || (pic && !RCG.codes.baseFits(pic)))
           add(out, "info", "base-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has a base colour, but it only works for a ${W} by ${H} picture on the whole sheet. It is ignored.`, sheet, layer.id);
       }
+      if (!layer.hidden && layer.kind === "image" && layer.texture !== undefined) {
+        const tex = images[/^img:(.+)$/.exec(layer.texture)?.[1]];
+        if (!tex) add(out, "warn", "texture-missing", `The picture layer ${layer.id} on the ${sheet} sheet names the texture ${JSON.stringify(layer.texture)}, but there is no such picture in the project. The base colour is drawn without a texture.`, sheet, layer.id);
+        else if (!layer.base) add(out, "info", "texture-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has a texture but no base colour. The texture only works under a base colour, so it is ignored.`, sheet, layer.id);
+      }
       if (layer.hidden || layer.kind !== "image" || !layer.codes) continue;
       const codes = project.codeSheets?.[layer.codes], image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
       if (!codes || !image?.data) continue;

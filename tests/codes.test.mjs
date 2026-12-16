@@ -125,3 +125,49 @@ test("a base colour fills the inside of the template faces, except where a code 
   assert.deepEqual(at(out, 302, 150), at(compose.create().render(fillOnly, {}).shirt, 302, 150));
   assert.equal(at(out, 302, 150)[3], 255);
 });
+
+test("a fabric texture under the base colour: multiply at half opacity, tiled, under codes", () => {
+  // Base #808080 (128). Texture 2x2 at the sheet's top-left, multiply, opacity 0.5; backdrop = 128 + (128 * t - 128) * 0.5 * texture alpha.
+  //   tex(0,0) white      -> 128 (multiplying by 1 changes nothing)
+  //   tex(1,0) black      -> 64
+  //   tex(0,1) [255,128,64] -> r 128, g 128 + (64.25 - 128) / 2 = 96.1 -> 96, b 128 + (32.13 - 128) / 2 = 80.1 -> 80
+  //   tex(1,1) alpha 0    -> no texture here -> 128
+  // The picture's 4x4 patch sits at x 300..303, y 150..153 (inside torso front); 300 and 150 are even, so tex(x % 2, y % 2).
+  const data = new Uint8ClampedArray(W * H * 4), put = (x, y, p) => data.set(p, (y * W + x) * 4);
+  put(300, 152, [255, 0, 0, 255]);   // code A: black at 50%: alpha 128 over backdrop 128 -> 0 * 0.502 + 128 * 0.498 = 63.75 -> 64
+  put(301, 152, [0, 255, 0, 255]);   // code B: hide -> stays clear
+  put(302, 152, [0, 0, 255, 255]);   // no code, opaque -> unchanged
+  const sheetPicture = { width: W, height: H, data };
+  const texture = picture(2, 2, [[255, 255, 255, 255], [0, 0, 0, 255], [255, 128, 64, 255], [0, 0, 0, 0]]);
+  const project = P.blank();
+  project.images = { coat: "data:image/png;base64,AA==", cloth: "data:image/png;base64,AA==" };
+  project.codeSheets = { s1: { name: "t", tolerance: 0, others: "keep", codes: [{ color: "#ff0000", to: "black", opacity: 0.5 }, { color: "#00ff00", to: "hide", opacity: 1 }] } };
+  const layer = P.addLayer(project, "shirt", { kind: "image", src: "img:coat", anchor: "sheet", codes: "s1", base: "#808080", texture: "img:cloth", textureBlend: "multiply", textureOpacity: 0.5, x: 0.5, y: 0.5, scale: 1 });
+  assert.deepEqual(P.validate(project), []);
+  const pictures = { coat: sheetPicture, cloth: texture };
+  const out = compose.create().render(project, pictures).shirt;
+  assert.deepEqual(at(out, 300, 150), [128, 128, 128, 255]);
+  assert.deepEqual(at(out, 301, 150), [64, 64, 64, 255]);
+  assert.deepEqual(at(out, 300, 151), [128, 96, 80, 255]);
+  assert.deepEqual(at(out, 301, 151), [128, 128, 128, 255]);
+  assert.deepEqual(at(out, 300, 152), [64, 64, 64, 255]);      // under the half-transparent code overlay
+  assert.deepEqual(at(out, 301, 152), [0, 0, 0, 0]);           // hidden stays clear
+  assert.deepEqual(at(out, 302, 152), [0, 0, 255, 255]);       // opaque picture pixel unchanged
+  // Tiling repeats: the pixel two to the right and two down match the first tile.
+  assert.deepEqual(at(out, 302, 150), at(out, 300, 150));
+  assert.deepEqual(at(out, 303, 150), at(out, 301, 150));
+  assert.deepEqual(at(out, 302, 151), at(out, 300, 151));
+  assert.deepEqual(at(out, 303, 153), at(out, 301, 151));
+  assert.deepEqual(at(out, 0, 0), [0, 0, 0, 0]);               // outside every face: no base, no texture
+  // Changing the opacity repaints (cache signature).
+  layer.textureOpacity = 1;
+  assert.deepEqual(at(compose.create().render(project, pictures).shirt, 301, 150), [0, 0, 0, 255]);
+  // Overlay and normal use their own formulas: normal at opacity 1 shows the texture itself.
+  layer.textureBlend = "normal";
+  assert.deepEqual(at(compose.create().render(project, pictures).shirt, 300, 151), [255, 128, 64, 255]);
+  layer.textureBlend = "overlay";   // base 0.502 is above 0.5: 1 - 2 * (1 - b) * (1 - t); t = 0 -> 1 - 2 * 0.498 = 0.004 -> 1
+  assert.deepEqual(at(compose.create().render(project, pictures).shirt, 301, 150), [1, 1, 1, 255]);
+  // Validation: unknown picture, unknown blend, opacity out of range.
+  layer.texture = "img:nope"; layer.textureBlend = "burn"; layer.textureOpacity = 2;
+  assert.equal(P.validate(project).length, 3);
+});

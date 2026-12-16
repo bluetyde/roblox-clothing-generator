@@ -13,7 +13,7 @@
 //
 //   RCG.codes.apply(image, sheet, hidden?)  -> a new { width, height, data }; `hidden` (a Uint8Array, one byte per
 //                                      pixel) is set to 1 where a code or `others: "hide"` cleared a drawn pixel
-//   RCG.codes.applyBase(image, base, mask, hidden?) -> the picture with the base colour under it, inside `mask`
+//   RCG.codes.applyBase(image, base, mask, hidden?, texture?) -> the picture with the base colour (and a blended texture) under it, inside `mask`
 //   RCG.codes.faceMask(sheet)          -> 1 where the template has a face (sheet "shirt" or "pants"), else 0
 //   RCG.codes.baseFits(image)          -> true when a base colour can apply (the picture is 585x559)
 //   RCG.codes.palette(image, limit)    -> { colors: [{ color, count }], total, more }
@@ -90,18 +90,42 @@
     return m;
   }
 
+  const TEXTURE_BLENDS = ["multiply", "overlay", "normal"];
+  // One channel of the texture laid over the base, both 0..1.
+  const mixChannel = {
+    multiply: (b, t) => b * t,
+    overlay: (b, t) => (b < 0.5 ? 2 * b * t : 1 - 2 * (1 - b) * (1 - t)),
+    normal: (b, t) => t,
+  };
+
   /**
    * A new picture: inside `mask`, `base` ("#rrggbb") opaque with the picture over it; a pixel that `hidden` marks
    * stays clear. Outside `mask` the picture is unchanged. The input is not changed.
+   * `texture` ({ image, blend, opacity }, optional) is laid over the base first: the picture tiles from the sheet's
+   * top-left at its own size, is blended with the base (multiply, overlay or normal), and is mixed back into the
+   * plain base by opacity times its own alpha. The picture goes over that backdrop.
    */
-  function applyBase(image, base, mask, hidden = null) {
+  function applyBase(image, base, mask, hidden = null, texture = null) {
     const { width, height, data } = image, out = new Uint8ClampedArray(data), [br, bg, bb] = rgbOf(base);
+    const tex = texture && texture.image && texture.image.width > 0 && texture.image.height > 0 ? texture.image : null;
+    const mixer = mixChannel[texture?.blend] || mixChannel.multiply;
+    const opacity = isNum(texture?.opacity) ? Math.max(0, Math.min(1, texture.opacity)) : 1;
+    const bn = [br / 255, bg / 255, bb / 255];
     for (let p = 0, i = 0; p < width * height; p++, i += 4) {
       if (!mask[p] || (hidden && hidden[p])) continue;
       const a = data[i + 3];
       if (a === 255) continue;
+      let r = br, g = bg, b = bb;
+      if (tex) {
+        const x = p % width, y = (p - x) / width, ti = ((y % tex.height) * tex.width + (x % tex.width)) * 4, k = opacity * tex.data[ti + 3] / 255;
+        if (k > 0) {
+          r = br + (mixer(bn[0], tex.data[ti] / 255) * 255 - br) * k;
+          g = bg + (mixer(bn[1], tex.data[ti + 1] / 255) * 255 - bg) * k;
+          b = bb + (mixer(bn[2], tex.data[ti + 2] / 255) * 255 - bb) * k;
+        }
+      }
       const t = a / 255;
-      out[i] = data[i] * t + br * (1 - t); out[i + 1] = data[i + 1] * t + bg * (1 - t); out[i + 2] = data[i + 2] * t + bb * (1 - t);
+      out[i] = data[i] * t + r * (1 - t); out[i + 1] = data[i + 1] * t + g * (1 - t); out[i + 2] = data[i + 2] * t + b * (1 - t);
       out[i + 3] = 255;
     }
     return { width, height, data: out };
@@ -173,6 +197,16 @@
           if (layer.kind !== "image") bad(`sheets.${sheetName}[${i}].base`, "only picture layers can have a base colour");
           else if (!isHex(layer.base)) bad(`sheets.${sheetName}[${i}].base`, "must be a colour like #2d4a6b");
         }
+        if (layer && typeof layer === "object" && layer.kind === "image") {
+          const at = `sheets.${sheetName}[${i}]`, pictures = project.images && typeof project.images === "object" ? project.images : {};
+          if (layer.texture !== undefined) {
+            const key = typeof layer.texture === "string" && /^img:(.+)$/.exec(layer.texture)?.[1];
+            if (!key) bad(`${at}.texture`, 'must look like "img:name"');
+            else if (!Object.hasOwn(pictures, key)) bad(`${at}.texture`, `no picture named "${key}" in images`);
+          }
+          if (layer.textureBlend !== undefined && !TEXTURE_BLENDS.includes(layer.textureBlend)) bad(`${at}.textureBlend`, `unknown blend ${JSON.stringify(layer.textureBlend)}; use ${TEXTURE_BLENDS.join(", ")}`);
+          if (layer.textureOpacity !== undefined && !(isNum(layer.textureOpacity) && layer.textureOpacity >= 0 && layer.textureOpacity <= 1)) bad(`${at}.textureOpacity`, "must be a number from 0 to 1");
+        }
         if (!layer || typeof layer !== "object" || layer.codes === undefined) return;
         const at = `sheets.${sheetName}[${i}].codes`;
         if (layer.kind !== "image") bad(at, "only picture layers can use a colour code sheet");
@@ -182,5 +216,5 @@
     }
   }
 
-  RCG.codes = { TARGETS, OTHERS, MAX_TOLERANCE, apply, applyBase, faceMask, baseFits, palette, unmapped, find, signature, validate };
+  RCG.codes = { TARGETS, TEXTURE_BLENDS, OTHERS, MAX_TOLERANCE, apply, applyBase, faceMask, baseFits, palette, unmapped, find, signature, validate };
 })(globalThis.RCG || (globalThis.RCG = {}));

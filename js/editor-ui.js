@@ -13,7 +13,7 @@
 
   const paletteCache = new WeakMap();   // decoded picture -> its colours, found once
 
-  /** api: { project(), commit(group), update(), say(text), save(blob, name), el, garment(), pictures(), composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
+  /** api: { project(), commit(group), update(), say(text), save(blob, name), el, garment(), pictures(), addPicture(file) -> key, composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
   function create(api) {
     const { el } = api, $ = id => document.getElementById(id);
     const state = { tool: "move", selected: null, drag: null, sym: false };
@@ -191,6 +191,39 @@
           api.commit(); renderInspector();
         });
         pick.addEventListener("input", () => { if (!layer.base) return; layer.base = pick.value; api.commit(group("base")); });
+
+        // Fabric texture under the base colour: a project picture tiled from the sheet's top-left, blended over the base.
+        const project = api.project(), names = {};
+        for (const sheet of P.SHEETS) for (const l of project.sheets[sheet]) if (l.kind === "image" && l.name && !(l.src in names)) names[l.src] = l.name;
+        const keys = Object.keys(project.images || {}).filter(k => `img:${k}` !== layer.src);
+        const tex = row("Texture", el("select", {}, el("option", { value: "", textContent: "None" }),
+          ...keys.map(k => el("option", { value: `img:${k}`, textContent: names[`img:${k}`] || k }))));
+        if (layer.texture && !keys.includes(layer.texture.slice(4))) tex.append(el("option", { value: layer.texture, textContent: `${layer.texture} (missing)` }));
+        tex.value = layer.texture || "";
+        tex.disabled = locked || !layer.base;
+        const blend = row("Texture blend", el("select", {}, ...RCG.codes.TEXTURE_BLENDS.map(b => el("option", { value: b, textContent: b }))));
+        blend.value = layer.textureBlend || "multiply";
+        const opacity = row("Texture opacity %", el("input", { type: "range", min: 0, max: 100, step: 1, value: Math.round((layer.textureOpacity ?? 1) * 100) }));
+        blend.disabled = opacity.disabled = locked || !layer.base || !layer.texture;
+        tex.addEventListener("change", () => {
+          if (tex.value) layer.texture = tex.value; else { delete layer.texture; delete layer.textureBlend; delete layer.textureOpacity; }
+          api.commit(); renderInspector();
+        });
+        blend.addEventListener("change", () => { if (blend.value === "multiply") delete layer.textureBlend; else layer.textureBlend = blend.value; api.commit(); });
+        opacity.addEventListener("input", () => { layer.textureOpacity = +opacity.value / 100; api.commit(group("texopacity")); });
+        const file = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true });
+        const add = el("button", { type: "button", textContent: "Texture...", title: "Add a picture file as a project picture and use it as the texture", disabled: locked || !layer.base });
+        add.addEventListener("click", () => file.click());
+        file.addEventListener("change", async () => {
+          const chosen = file.files[0];
+          file.value = "";
+          if (!chosen) return;
+          const key = await api.addPicture(chosen);
+          if (!key) return;
+          layer.texture = `img:${key}`;
+          api.commit(); renderInspector();
+        });
+        form.append(el("span"), el("div", { style: "display:flex;gap:8px" }, add, file));
       }
 
       // Colour codes (js/codes.js): which sheet this picture uses, and what each of its colours stands for.

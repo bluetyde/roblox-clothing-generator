@@ -52,8 +52,16 @@
       const canvas = $("model");
       return view.kind === "model" ? { rig: RCG.rigs[ui.rig], width: canvas.width, height: canvas.height, yaw: (view.yaw * Math.PI) / 180, pitch: view.pitch } : null;
     },
+    // A picture file added to the project's pictures without a layer (a texture); the key, or "" when it can't be read.
+    async addPicture(file) {
+      try {
+        const url = await readUrl(file), image = await decodeUrl(url);
+        if (!/^data:image\/(png|jpeg|webp);base64,/.test(url)) throw new Error("type");
+        return putImage(url, image);
+      } catch { say(`${file.name} couldn't be read.`); return ""; }
+    },
     dropPicture(layer) {
-      if (P.SHEETS.some(s => project.sheets[s].some(l => l.src === layer.src))) return;
+      if (P.SHEETS.some(s => project.sheets[s].some(l => l.src === layer.src || l.texture === layer.src))) return;
       const key = layer.src.slice(4);
       delete project.images[key];
       decoded.delete(key);

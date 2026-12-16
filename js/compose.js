@@ -379,17 +379,21 @@
   // layer repaints without mapping every pixel again, and the same result keeps the same identity (and mips).
   const mapped = new Map();
   // `base` fills the inside of the template faces under a sheet-anchored 585x559 picture (codes.applyBase).
-  function codedImage(layer, image, project, sheetName) {
+  function codedImage(layer, image, project, sheetName, images) {
     const sheet = layer.codes && project.codeSheets?.[layer.codes];
     const base = RCG.codes && typeof layer.base === "string" && /^#[0-9a-f]{6}$/i.test(layer.base) && (layer.anchor || "sheet") === "sheet"
       && (sheetName === "shirt" || sheetName === "pants") && RCG.codes.baseFits(image) ? layer.base.toLowerCase() : "";
     if ((!sheet || !RCG.codes) && !base) return { image, sig: "" };
-    const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (base ? `|base ${base} ${sheetName}` : ""), id = `${imageId(image)}|${sig}`;
+    const texKey = base && typeof layer.texture === "string" ? /^img:(.+)$/.exec(layer.texture)?.[1] : "", texImage = texKey && images?.[texKey];
+    const texture = texImage && RCG.codes.TEXTURE_BLENDS ? { image: texImage, blend: RCG.codes.TEXTURE_BLENDS.includes(layer.textureBlend) ? layer.textureBlend : "multiply",
+      opacity: typeof layer.textureOpacity === "number" && layer.textureOpacity >= 0 && layer.textureOpacity <= 1 ? layer.textureOpacity : 1 } : null;
+    const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (base ? `|base ${base} ${sheetName}` : "")
+      + (texture ? `|texture ${imageId(texture.image)} ${texture.blend} ${texture.opacity}` : ""), id = `${imageId(image)}|${sig}`;
     let hit = mapped.get(id);
     if (!hit) {
       const hidden = base ? new Uint8Array(image.width * image.height) : null;
       hit = sheet && RCG.codes ? RCG.codes.apply(image, sheet, hidden) : image;
-      if (base) hit = RCG.codes.applyBase(hit, base, RCG.codes.faceMask(sheetName), hidden);
+      if (base) hit = RCG.codes.applyBase(hit, base, RCG.codes.faceMask(sheetName), hidden, texture);
       if (mapped.size >= 24) mapped.delete(mapped.keys().next().value);
       mapped.set(id, hit);
     }
@@ -416,7 +420,7 @@
       } else if (layer.kind === "image" || layer.kind === "text") {
         const text = layer.kind === "text", source = text ? textBitmap(layer) : images?.[/^img:(.+)$/.exec(layer.src || "")?.[1]];
         if (!source) return null;
-        const { image, sig } = text ? { image: source, sig: "" } : codedImage(layer, source, project, sheet);
+        const { image, sig } = text ? { image: source, sig: "" } : codedImage(layer, source, project, sheet, images);
         const { id, hidden, opacity, blend, name, locked, ...shape } = layer;
         key = JSON.stringify([shape, text ? 0 : imageId(image), geom.scale, sig]);
         make = () => {
