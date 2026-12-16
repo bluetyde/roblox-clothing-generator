@@ -158,6 +158,20 @@
 
   // ---- Colour coded pictures -----------------------------------------------------------------------------
 
+  // A key fill whose colour is in no pixel of its picture, or whose texture picture is missing.
+  function keyFillChecks(layer, sheet, project, images, out) {
+    const image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]], tol = project.codeSheets?.[layer.codes]?.tolerance;
+    layer.keyFills.forEach((f, i) => {
+      if (!f || typeof f.color !== "string" || typeof f.fill !== "string") return;
+      if (f.texture !== undefined && !images[/^img:(.+)$/.exec(f.texture)?.[1]])
+        add(out, "warn", "keyfill-texture-missing", `Key fill ${i + 1} (${f.color}) of the picture layer ${layer.id} on the ${sheet} sheet names the texture ${JSON.stringify(f.texture)}, but there is no such picture in the project. The fill is drawn without a texture.`, sheet, layer.id);
+      if (!image?.data) return;
+      const one = RCG.keyFills.prepare({ keyFills: [{ ...f, texture: undefined }] }, images, tol, () => 0);
+      if (one && !RCG.keyFills.apply(image, one).fixed.includes(1))
+        add(out, "warn", "keyfill-unused", `Key fill ${i + 1} (${f.color}) of the picture layer ${layer.id} on the ${sheet} sheet matches no pixel of its picture, so it does nothing. Check the colour and the tolerance.`, sheet, layer.id);
+    });
+  }
+
   // A coded layer whose picture has colours that no code in its sheet matches: say how many and how many pixels.
   function codeChecks(project, images, out) {
     if (!RCG.codes || !images) return;
@@ -172,6 +186,7 @@
         if (!tex) add(out, "warn", "texture-missing", `The picture layer ${layer.id} on the ${sheet} sheet names the texture ${JSON.stringify(layer.texture)}, but there is no such picture in the project. The base colour is drawn without a texture.`, sheet, layer.id);
         else if (!layer.base) add(out, "info", "texture-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has a texture but no base colour. The texture only works under a base colour, so it is ignored.`, sheet, layer.id);
       }
+      if (!layer.hidden && layer.kind === "image" && Array.isArray(layer.keyFills) && RCG.keyFills) keyFillChecks(layer, sheet, project, images, out);
       if (layer.hidden || layer.kind !== "image" || !layer.codes) continue;
       const codes = project.codeSheets?.[layer.codes], image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
       if (!codes || !image?.data) continue;
