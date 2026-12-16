@@ -1,0 +1,46 @@
+{
+ "format": "roblox-clothing-creator",
+ "version": 1,
+ "rig": "r6",
+ "skin": "#e0b48c",
+ "shading": true,
+ "sheets": {
+  "shirt": [
+   {
+    "id": "L1",
+    "kind": "garment",
+    "item": "tee",
+    "params": {
+     "color": "#f1f1ee"
+    }
+   },
+   {
+    "id": "L2",
+    "kind": "garment",
+    "item": "varsity",
+    "params": {
+     "color": "#8c1f2c",
+     "color2": "#efe8d6"
+    }
+   }
+  ],
+  "pants": [
+   {
+    "id": "L3",
+    "kind": "garment",
+    "item": "slacks",
+    "params": {
+     "color": "#363941"
+    }
+   },
+   {
+    "id": "L4",
+    "kind": "garment",
+    "item": "dressshoes",
+    "params": {}
+   }
+  ],
+  "tshirt": []
+ },
+ "images": {}
+}

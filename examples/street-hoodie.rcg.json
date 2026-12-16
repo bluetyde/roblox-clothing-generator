@@ -1,0 +1,53 @@
+{
+ "format": "roblox-clothing-creator",
+ "version": 1,
+ "rig": "r15",
+ "skin": "#c8a07a",
+ "shading": true,
+ "sheets": {
+  "shirt": [
+   {
+    "id": "L1",
+    "kind": "garment",
+    "item": "hoodie",
+    "params": {
+     "color": "#2d4a6b",
+     "color2": "#f2f2f2"
+    }
+   },
+   {
+    "kind": "image",
+    "src": "img:badge",
+    "anchor": "torso.front",
+    "x": 0.5,
+    "y": 0.3,
+    "scale": 0.4,
+    "rot": 0,
+    "mirror": false,
+    "blend": "normal",
+    "opacity": 1,
+    "id": "L4"
+   }
+  ],
+  "pants": [
+   {
+    "id": "L2",
+    "kind": "garment",
+    "item": "joggers",
+    "params": {
+     "color": "#2a2c31"
+    }
+   },
+   {
+    "id": "L3",
+    "kind": "garment",
+    "item": "sneakers",
+    "params": {}
+   }
+  ],
+  "tshirt": []
+ },
+ "images": {
+  "badge": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAABSklEQVR4nOWYzQkCMRBGs4stCJ49WYA3CxDsw6rsQ7AAbxbgybNgEcoujIRs5i+ZWYK+m0l28/gS2WRCaJyu9MHnZffWjF/tr0VzqR7SSmFoZMUDreQAqSQ7yFoshRMlOzm57fElkridlmQ/JYl2YHJSKQxMFpPMNnrJARrJSYO3HCCVXEheViP3uJ8nbevNYXwntzcH+vhHLj1rOe7dqUOHdXjJDeml5JKEpe4nPQZyWqi5UMEaNOlxjILeX4sSwCmb4Fx7TzKnyxJbYipoufeA/0nQI73gnWCtXLAS5D5pNVQLei0t8Nt/Eu/0AiYoOadZg805CpZcqr3TY49brYAKUstsnR4111cwt8xz7EXqNB2kt7r4KGSZHicXpHuQS9JKLkfxxT1OUitYdXHXSJZgUvoAmi4eAU2X32KaLWDGNF0CTpmriN48H12esrqTJRgAAAAAAElFTkSuQmCC"
+ }
+}

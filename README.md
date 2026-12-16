@@ -43,10 +43,29 @@ add("shirt", "base", "stripetee", "Banded tee", ["#f1f1ee", "#2d4a6b"], {
 
 `p.d` is the distance down from the top of the body part (0 to 128), `p.X` runs left to right across the body, and `p.face` is the side being painted.
 
+## Command line
+
+`tools/rcg.mjs` makes the same pixels as the page, with no browser (Node 24, nothing to install).
+
+```
+node tools/rcg.mjs list                          # garments, their settings and layer kinds, as JSON
+node tools/rcg.mjs check  examples/street-hoodie.rcg.json
+node tools/rcg.mjs render examples/street-hoodie.rcg.json --out out --sheets --views --turntable
+```
+
+- `--sheets`: `shirt.png` and `pants.png` (585x559) and `tshirt.png` (512x512).
+- `--views`: `views.png`, eight labelled views (front, right, back, left, and four 3/4 views) on a 4x2 grid.
+- `--turntable`: `spin.webp`, a looping lossless animation (36 frames, 512x512, 12 fps).
+- Options: `--rig r6|r15` (default r15), `--frames N`, `--size S`, `--pitch DEG`, `--bg "#rrggbb"|transparent`.
+- Exit codes: 0 done, 1 the outfit is not valid (stderr names the layer and field), 2 internal error or wrong usage.
+- Text, number and emblem garments need a canvas, so they are skipped here and a warning names them.
+
+Outfit files are `.rcg.json` (the page's Save). `examples/` holds three to start from.
+
 ## Tests
 
 ```
-node --test tests/unit.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## Licence

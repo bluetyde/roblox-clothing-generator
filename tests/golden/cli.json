@@ -1,0 +1,8 @@
+{
+ "note": "tools/rcg.mjs render examples/street-hoodie.rcg.json --views --rig r6 (default size and background); SHA-256 of the decoded RGBA pixels. Change only on purpose, with a reason.",
+ "views": {
+  "width": 1024,
+  "height": 512,
+  "pixelsSha256": "cdab1e2ab173a7119d761ba8c5880c271b39b1051be722331f797872c3caa3fb"
+ }
+}
