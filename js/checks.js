@@ -201,6 +201,35 @@
     });
   }
 
+  // A colour that no code matches but that fills (nearly) a whole face of a whole-sheet picture is most likely the
+  // maker's "not covered" fill, missing from the sheet. Kept as it is, it is drawn as a flat colour over the cloth below.
+  const PART_NAMES = { torso: "torso", rarm: "right arm", larm: "left arm", rleg: "right leg", lleg: "left leg" };
+  const FACE_FILL = 0.9;
+  function faceFillCheck(layer, sheet, codes, image, out) {
+    const T = RCG.template;
+    if (!RCG.codes.baseFits(image) || (layer.anchor || "sheet") !== "sheet") return;
+    const isCode = RCG.codes.matcher(codes), d = image.data, found = new Map();
+    for (const part of T.PARTS[sheet]) for (const [face, [x0, y0, w, h]] of Object.entries(T.RECTS[part])) {
+      const tally = new Map();
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+        const i = (y * T.W + x) * 4;
+        if (d[i + 3] < 255 || isCode(d[i], d[i + 1], d[i + 2])) continue;
+        const key = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+        tally.set(key, (tally.get(key) || 0) + 1);
+      }
+      for (const [key, n] of tally) if (n >= FACE_FILL * w * h) {
+        if (!found.has(key)) found.set(key, []);
+        found.get(key).push(`${PART_NAMES[part]} ${face}`);
+      }
+    }
+    for (const [key, faces] of found) {
+      const color = "#" + key.toString(16).padStart(6, "0");
+      add(out, "warn", "codes-face-fill",
+        `In the picture layer ${layer.id} on the ${sheet} sheet, the colour ${color} matches no code of "${codes.name || layer.codes}" but fills whole faces (${faces.join(", ")}). That is usually the maker's code for "not covered", missing from the sheet. As it is, it is drawn as a flat colour over the cloth below. Add it to the sheet (most likely as hide).`,
+        sheet, layer.id);
+    }
+  }
+
   // A coded layer whose picture has colours that no code in its sheet matches: say how many and how many pixels.
   function codeChecks(project, images, out) {
     if (!RCG.codes || !images) return;
@@ -222,6 +251,7 @@
       const left = RCG.codes.unmapped(image, codes);
       if (!left.length) continue;
       const pixels = left.reduce((n, c) => n + c.count, 0);
+      if (codes.others !== "hide") faceFillCheck(layer, sheet, codes, image, out);
       add(out, "info", "codes-unmapped",
         `The picture layer ${layer.id} on the ${sheet} sheet uses the colour codes "${codes.name || layer.codes}", but ${label(left.length)} ${left.length === 1 ? "colour" : "colours"} in its picture (${label(pixels)} ${pixels === 1 ? "pixel" : "pixels"}) ${left.length === 1 ? "is" : "are"} not in the sheet. ${codes.others === "hide" ? (left.length === 1 ? "It is" : "They are") + " left out." : (left.length === 1 ? "It is" : "They are") + " drawn as " + (left.length === 1 ? "it is" : "they are") + "."}`,
         sheet, layer.id);

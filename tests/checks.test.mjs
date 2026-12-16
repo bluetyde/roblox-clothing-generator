@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
-for (const file of ["template", "fabric", "items", "outfit", "project", "compose", "checks", "zip", "png"]) await import(`../js/${file}.js`);
+for (const file of ["template", "fabric", "items", "outfit", "codes", "project", "compose", "checks", "zip", "png"]) await import(`../js/${file}.js`);
 const { project: P, compose, checks, png } = globalThis.RCG;
 
 const sheetsOf = (project, images) => compose.render(project, images);
@@ -49,4 +49,27 @@ test("text and wrapped layers are checked by the pixels compose draws, not a gue
   assert.deepEqual(P.validate(project), []);
   const hits = checks.run(project, sheetsOf(project, {}), {}).filter(r => r.code === "cut-rows").map(r => r.layer);
   assert.deepEqual(hits, ["T2"]);
+});
+
+test("a colour outside the code sheet that fills a whole face is flagged as a missing 'not covered' code", () => {
+  const { W, H, RECTS } = globalThis.RCG.template;
+  // A made-up coded shirt: one code colour for a stripe, and an unknown brown filling the torso's bottom face.
+  const data = new Uint8ClampedArray(W * H * 4);
+  const fill = ([x0, y0, w, h], rgb) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) data.set([...rgb, 255], (y * W + x) * 4); };
+  fill(RECTS.torso.front, [255, 0, 0]);
+  fill(RECTS.torso.bottom, [0x4c, 0x45, 0x3c]);
+  const images = { shirt: { width: W, height: H, data } };
+  const run = sheetCodes => {
+    const project = P.blank();
+    project.images.shirt = "data:image/png;base64," + Buffer.from(png.encode(data, W, H, { deflate: deflateSync })).toString("base64");
+    project.codeSheets = { s: { name: "test", tolerance: 0, others: "keep", codes: sheetCodes } };
+    P.addLayer(project, "shirt", { id: "L1", kind: "image", src: "img:shirt", anchor: "sheet", codes: "s", base: "#808080" });
+    return checks.run(project, sheetsOf(project, images), images).filter(r => r.code === "codes-face-fill");
+  };
+  const red = { color: "#ff0000", to: "black", opacity: 0.4 };
+  const hit = run([red]);
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].level, "warn");
+  assert.match(hit[0].message, /#4c453c .*torso bottom/);
+  assert.equal(run([red, { color: "#4c453c", to: "hide", opacity: 1 }]).length, 0);
 });
