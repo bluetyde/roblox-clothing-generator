@@ -255,5 +255,36 @@
     return { images, layers, warnings };
   }
 
-  RCG.pdn = { PdnError, BLENDS, read, crop, toLayers };
+  // ---- Header only -----------------------------------------------------------------------------------------
+
+  const UNB64 = new Int16Array(128).fill(-1);
+  for (let i = 0; i < 64; i++) UNB64[B64.charCodeAt(i)] = i;
+  function unbase64(text) {
+    const chars = text.replace(/[^A-Za-z0-9+/]/g, ""), out = new Uint8Array(Math.floor((chars.length * 3) / 4));
+    let at = 0;
+    for (let i = 0; i < chars.length; i += 4) {
+      const n = (UNB64[chars.charCodeAt(i)] << 18) | (UNB64[chars.charCodeAt(i + 1)] << 12) | ((UNB64[chars.charCodeAt(i + 2)] || 0) << 6) | (UNB64[chars.charCodeAt(i + 3)] || 0);
+      if (at < out.length) out[at++] = (n >> 16) & 255;
+      if (at < out.length) out[at++] = (n >> 8) & 255;
+      if (at < out.length) out[at++] = n & 255;
+    }
+    return out;
+  }
+
+  /**
+   * Read only the small XML header of a .pdn file: { width, height, layers, thumbnail } where thumbnail is the PNG
+   * bytes of the preview Paint.NET stores in the header, or null. Needs no gunzip and does not read the layers.
+   */
+  function header(bytes) {
+    const d = bytes;
+    if (d.length < 8 || d[0] !== 0x50 || d[1] !== 0x44 || d[2] !== 0x4e || d[3] !== 0x33) fail('This is not a Paint.NET file: it does not start with "PDN3".');
+    const length = d[4] | (d[5] << 8) | (d[6] << 16);
+    if (7 + length > d.length) fail("This file ends inside its header, so it cannot be read as a Paint.NET file.");
+    const xml = new TextDecoder("utf-8").decode(d.subarray(7, 7 + length));
+    const number = name => { const m = new RegExp(`<pdnImage[^>]*\\s${name}="(\\d+)"`).exec(xml); return m ? +m[1] : null; };
+    const thumb = /<thumb\s+png="([^"]*)"/.exec(xml);
+    return { width: number("width"), height: number("height"), layers: number("layers"), thumbnail: thumb && thumb[1] ? unbase64(thumb[1]) : null };
+  }
+
+  RCG.pdn = { PdnError, BLENDS, read, crop, toLayers, header };
 })(globalThis.RCG || (globalThis.RCG = {}));

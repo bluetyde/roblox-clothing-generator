@@ -345,20 +345,29 @@
     reader.readAsDataURL(file);
   });
 
+  // Keep a picture in the project under a new key (img1, img2, ...); returns the key.
+  function putImage(url, image) {
+    let n = 1;
+    while (`img${n}` in project.images) n++;
+    project.images[`img${n}`] = url;
+    decoded.set(`img${n}`, { url, image });
+    return `img${n}`;
+  }
+  // The layer for a new picture: a full-template picture is placed 1:1 on the sheet (like an imported layer), any other is a logo.
+  const pictureLayer = (name, key, image) => {
+    const logo = image.width !== W || image.height !== H;
+    return { kind: "image", name, src: `img:${key}`, anchor: logo ? "torso.wrap" : "sheet", x: 0.5, y: logo ? 52 / FACE : 0.5, scale: logo ? 64 / FACE : 1,
+      rot: 0, mirror: false, blend: "normal", opacity: 1 };
+  };
+
   async function addImages(files) {
     const garment = view.garment, errors = [];
     for (const file of files) {
       try {
         const url = await readUrl(file), image = await decodeUrl(url);
         if (!/^data:image\/(png|jpeg|webp);base64,/.test(url)) throw new Error("type");
-        let n = 1;
-        while (`img${n}` in project.images) n++;
-        project.images[`img${n}`] = url;
-        decoded.set(`img${n}`, { url, image });
-        const logo = image.width !== W || image.height !== H;
-        const layer = P.addLayer(project, garment, { kind: "image", name: file.name.replace(/\.[^.]+$/, ""), src: `img:img${n}`,
-          anchor: logo ? "torso.wrap" : "sheet", x: 0.5, y: logo ? 52 / FACE : 0.5, scale: logo ? 64 / FACE : 1,
-          rot: 0, mirror: false, blend: "normal", opacity: 1 });
+        const key = putImage(url, image);
+        const layer = P.addLayer(project, garment, pictureLayer(file.name.replace(/\.[^.]+$/, ""), key, image));
         edit.state.selected = layer.id;
       } catch { errors.push(`${file.name} couldn't be read.`); }
     }
@@ -375,10 +384,18 @@
   }
 
   async function importPdn(file) {
-    const garment = view.garment;
     say(`Reading ${file.name}...`);
+    let bytes;
+    try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (e) { return say(`${file.name} could not be imported (${e.message}).`); }
+    return importPdnBytes(bytes, file.name, view.garment);
+  }
+
+  // `decorate(layers, imageOf)`, if given, may change the new layers (and project.codeSheets) just before they are added;
+  // imageOf(layer) is the layer's picture as { width, height, data }.
+  async function importPdnBytes(bytes, name, garment, decorate) {
+    const file = { name };
     try {
-      const doc = await RCG.pdn.read(new Uint8Array(await file.arrayBuffer()), { gunzip });
+      const doc = await RCG.pdn.read(bytes, { gunzip });
       const raw = new Map();   // data URL -> the pixels it was made from, so they need no decoding
       const encode = (rgba, width, height) => {
         const url = canvasOf(rgba, width, height).toDataURL("image/png");
@@ -391,6 +408,7 @@
         project.images[key] = url;
         decoded.set(key, { url, image: raw.get(url) });
       }
+      if (decorate) decorate(layers, layer => decoded.get(layer.src.slice(4)).image);
       for (const layer of layers) P.addLayer(project, garment, layer);
       const hidden = layers.filter(l => l.hidden).length;
       say(`Imported ${layers.length} layer${layers.length === 1 ? "" : "s"} from ${file.name} onto the ${garment}.`
@@ -524,12 +542,13 @@
     e.preventDefault();
   });
 
-  all("[data-garment]").forEach(b => b.addEventListener("click", () => {
-    view.garment = b.dataset.garment;
+  function showGarment(garment) {
+    view.garment = garment;
     renderWardrobe();
     detailsPanel?.refresh();
     update();
-  }));
+  }
+  all("[data-garment]").forEach(b => b.addEventListener("click", () => showGarment(b.dataset.garment)));
   all("[data-view]").forEach(b => b.addEventListener("click", () => {
     view.kind = b.dataset.view;
     all("[data-view]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
@@ -600,6 +619,16 @@
     view.yaw += turn;
     drawView();
   });
+  // The asset pack picker (packs.js): browses a .zip, folder or files and adds pictures through the same commit path.
+  if (RCG.packs) {
+    const packs = RCG.packs.create({
+      el, say, decodeUrl, gunzip, putImage, importPdnBytes, pictureLayer,
+      project: () => project, garment: () => view.garment, useGarment: showGarment,
+      addLayer: (sheet, spec) => P.addLayer(project, sheet, spec),
+      finish(layer) { if (layer) edit.state.selected = layer.id; renderWardrobe(); commit(); },
+    });
+    $("open-pack").addEventListener("click", () => packs.show());
+  }
   RCG.page = { buildTurntable, drawView, view, ui, get project() { return project; } };
   new ResizeObserver(() => { if (view.kind === "model") drawView(); }).observe($("model-box"));
 

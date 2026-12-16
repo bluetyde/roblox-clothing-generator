@@ -117,6 +117,13 @@ body's symmetry, not a flip of the sheet.
 layer of a layered Paint.NET file (585x559) to an outfit as picture layers, with the file's names, opacity, blend
 and visible flags. Most layers come in hidden. Set `hidden` to false on the ones the request needs.
 
+## Asset packs (.zip)
+
+`node tools/rcg.mjs pack list pack.zip [--filter text]` lists the files of a zip (size, packed size, method, CRC-32,
+name; only the file list is read, so a big zip is fast). `node tools/rcg.mjs pack extract pack.zip "<name>" --out file`
+writes one entry, CRC-checked, up to 64 MiB. Use the exact name from `list`. Zip64, encrypted and unusual methods are
+refused. Then `import` (a .pdn) or an `images` entry (a PNG) takes the file. Do not copy a pack's art into a repo.
+
 ## What R15 hides
 
 R15 bodies show only part of each template face. These rows (0 to 127 down a face) never show. Keep logos,

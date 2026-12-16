@@ -3,8 +3,8 @@
 // The same core files as the page make the pixels (js/*.js, no DOM). Run `node tools/rcg.mjs help`.
 //
 // Exit codes: 0 done, 1 invalid outfit or bad input (message on stderr), 2 internal error or bad usage.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { deflateSync, inflateSync, gunzipSync } from "node:zlib";
+import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
+import { deflateSync, inflateSync, inflateRawSync, gunzipSync } from "node:zlib";
 import { join, resolve, basename } from "node:path";
 import { drawText } from "./font.mjs";
 
@@ -20,6 +20,8 @@ const USAGE = `usage:
         [--rig r6|r15] [--frames N] [--size S] [--pitch DEG] [--bg "#rrggbb"|transparent]
   node tools/rcg.mjs codes  <picture.png>
   node tools/rcg.mjs import <file.pdn> --sheet shirt|pants [--into <outfit.rcg.json>] --out <new.rcg.json>
+  node tools/rcg.mjs pack list    <file.zip> [--filter text]
+  node tools/rcg.mjs pack extract <file.zip> <entry> --out <file>
 
   --strict     (check) exit 1 when the export checks find a warning.
   --sheets     shirt.png, pants.png (585x559) and tshirt.png (512x512)
@@ -31,7 +33,10 @@ const USAGE = `usage:
   --bg         default #dfe3e8.  "transparent" keeps the background clear.
   codes        prints a starter colour code sheet for a picture (its colours, each set to keep).
   import       adds every layer of a layered Paint.NET file (585x559) as a picture layer on the shirt or
-               pants sheet of --into (default: a blank outfit) and writes the result to --out.`;
+               pants sheet of --into (default: a blank outfit) and writes the result to --out.
+  pack list    prints each file of a .zip asset pack: unpacked size, packed size, method, CRC-32, name (tab separated).
+               --filter keeps names that contain the text (any case). Only the file list is read, so a big zip is quick.
+  pack extract writes one entry (the exact name from pack list) to --out, after checking its CRC-32. Limit 64 MiB.`;
 
 class Fail extends Error { constructor(message, code = 1) { super(message); this.code = code; } }
 
@@ -240,6 +245,52 @@ async function importCommand(file, flags) {
   return `imported ${result.layers.length} layers into ${flags.sheet} (${hidden} hidden), wrote ${flags.out}`;
 }
 
+// A .zip asset pack, read from the disk a slice at a time (a 2 GB zip is never loaded whole).
+function zipSource(file) {
+  let fd;
+  try { fd = openSync(file, "r"); } catch (e) { throw new Fail(`cannot read ${file}: ${e.code || e.message}`); }
+  return {
+    size: fstatSync(fd).size,
+    readAt: async (offset, length) => {
+      const buffer = Buffer.alloc(length);
+      let got = 0;
+      while (got < length) { const n = readSync(fd, buffer, got, length - got, offset + got); if (!n) break; got += n; }
+      return new Uint8Array(buffer.buffer, buffer.byteOffset, got);
+    },
+    close: () => closeSync(fd),
+  };
+}
+const inflateRaw = (bytes, max) => inflateRawSync(bytes, { maxOutputLength: Math.max(1, max) });
+
+async function packCommand(args, flags) {
+  const [sub, file, entryName] = args;
+  if (sub !== "list" && sub !== "extract") throw new Fail(`pack needs list or extract\n${USAGE}`, 2);
+  if (!file) throw new Fail(`missing .zip file\n${USAGE}`, 2);
+  const source = zipSource(file);
+  try {
+    const entries = await RCG.zip.list(source);
+    if (sub === "list") {
+      const needle = flags.filter ? String(flags.filter).toLowerCase() : "";
+      const shown = entries.filter(e => !needle || e.name.toLowerCase().includes(needle));
+      const names = { 0: "stored", 8: "deflate" };
+      const lines = shown.map(e => [e.size, e.compressedSize, names[e.method] || `method${e.method}${e.encrypted ? "+encrypted" : ""}`, e.crc.toString(16).padStart(8, "0"), e.name].join("\t"));
+      process.stderr.write(`${shown.length} of ${entries.length} files\n`);
+      return lines.join("\n");
+    }
+    if (!entryName) throw new Fail(`pack extract needs the entry name\n${USAGE}`, 2);
+    if (!flags.out) throw new Fail(`pack extract needs --out <file>\n${USAGE}`, 2);
+    const entry = entries.find(e => e.name === entryName);
+    if (!entry) throw new Fail(`${file} has no entry named ${JSON.stringify(entryName)} (use pack list to see the names)`);
+    const bytes = await RCG.zip.extract(source, entry, { inflateRaw });
+    mkdirSync(resolve(flags.out, ".."), { recursive: true });
+    writeFileSync(flags.out, bytes);
+    return `wrote ${flags.out} (${bytes.length} bytes, CRC-32 ok)`;
+  } catch (e) {
+    if (e instanceof RCG.zip.ZipError) throw new Fail(`${file}: ${e.message}`);
+    throw e;
+  } finally { source.close(); }
+}
+
 // ---- Main ----------------------------------------------------------------------------------------------
 
 const BOOLEAN = new Set(["sheets", "views", "turntable", "strict"]);
@@ -250,7 +301,7 @@ function parseArgs(argv) {
     if (!a.startsWith("--")) { positional.push(a); continue; }
     const name = a.slice(2);
     if (BOOLEAN.has(name)) flags[name] = true;
-    else if (["out", "rig", "frames", "size", "pitch", "bg", "sheet", "into"].includes(name)) {
+    else if (["out", "rig", "frames", "size", "pitch", "bg", "sheet", "into", "filter"].includes(name)) {
       if (i + 1 >= argv.length) throw new Fail(`--${name} needs a value`, 2);
       flags[name] = argv[++i];
     } else throw new Fail(`unknown option ${a}\n${USAGE}`, 2);
@@ -259,7 +310,8 @@ function parseArgs(argv) {
 }
 
 try {
-  const { positional: [command, file], flags } = parseArgs(process.argv.slice(2));
+  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const [command, file] = positional;
   if (command === "list") process.stdout.write(JSON.stringify(list(), null, 1) + "\n");
   else if (command === "check") {
     const project = load(file);
@@ -275,6 +327,7 @@ try {
   } else if (command === "render") process.stdout.write(render(file, flags).join("\n") + "\n");
   else if (command === "codes") process.stdout.write(JSON.stringify(codesCommand(file), null, 1) + "\n");
   else if (command === "import") process.stdout.write(await importCommand(file, flags) + "\n");
+  else if (command === "pack") process.stdout.write((await packCommand(positional.slice(1), flags)) + "\n");
   else if (!command || command === "help" || command === "--help") process.stdout.write(USAGE + "\n");
   else throw new Fail(`unknown command ${JSON.stringify(command)}\n${USAGE}`, 2);
 } catch (e) {

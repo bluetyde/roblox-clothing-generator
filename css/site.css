@@ -96,3 +96,23 @@ figure { margin: 0; width: 100%; background: radial-gradient(circle at 50% 35%, 
   .stage { position: static; max-height: none; }
   .top { position: static; padding: 12px 16px; }
 }
+
+/* Asset pack picker */
+.pack-panel { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(520px, 100vw); max-width: 100vw; height: 100vh; max-height: 100vh; z-index: 5;
+  display: none; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); color: var(--ink); border: 0; border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, .4); }
+.pack-panel[open] { display: flex; }
+.pack-head { display: flex; align-items: center; gap: 10px; }
+.pack-head .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-panel input[type="text"], .pack-panel input[type="search"] { flex: 1 1 140px; min-width: 0; padding: 7px 9px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.pack-codes { align-items: center; }
+.pack-tiles { list-style: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; align-content: start; }
+.pack-tile { display: grid; gap: 4px; align-content: start; padding: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.pack-tile.other { opacity: .45; }
+.pack-tile b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-tile small { color: var(--muted); font-size: 12px; }
+.pack-tile small.fits { color: #9fd6a6; }
+.pack-tile small.bad { color: #f0a0a0; }
+.pack-tile .thumb { position: relative; display: grid; place-items: center; height: 96px; background: conic-gradient(#2a2c35 25%, #32353f 0 50%, #2a2c35 0 75%, #32353f 0) 0 0 / 12px 12px; border-radius: 6px; }
+.pack-tile .badge { position: absolute; top: 3px; right: 3px; padding: 1px 6px; font-size: 11px; font-weight: 600; background: var(--accent); color: #fff; border-radius: 999px; }
+.pack-tile .row { gap: 4px; }
+.pack-tile .row button { flex: 1; padding: 6px 4px; font-size: 12px; }

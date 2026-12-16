@@ -81,6 +81,19 @@ Exit 0 and a layer count on success; exit 1 for a file it cannot read, with the 
 
 `node tools/rcg.mjs codes picture.png` prints a starter sheet for a picture. See `node tools/rcg.mjs list` for the format.
 
+## Asset packs
+
+**Open asset pack** (next to Import layered file) opens a panel for browsing a collection of pictures without unpacking it. Choose a `.zip`, a folder, or several `.png` / `.pdn` files (or drop them on the panel). A zip is read a slice at a time, so a very large one is fine; only the file list is read at first. Zip64 archives, password-protected entries and entries over 64 MiB are refused with a message. Everything stays in your browser; nothing is sent anywhere.
+
+The panel has a folder filter, a name search and a **Template size only** switch (a picture's size is known once its tile has been shown). Each tile shows a thumbnail (a `.pdn` shows the preview Paint.NET saves in the file), the size, and **Add to shirt** / **Add to pants**. A name ending in `+` or holding `[+]` defaults to the shirt, `-` or `[-]` to the pants; any other name uses the sheet you are on. A 585x559 PNG becomes a picture layer on the whole sheet, placed 1:1 like an imported layer; any other size is added the way Add image does. A `.pdn` goes through the layered import. Each add is one undo step.
+
+For colour-coded packs, **Load sheet** takes a code sheet file (the format of Import sheet). When a picture's colours match that sheet, the picture gets it, and a 585x559 one also gets the **Base colour** from the panel (default `#bfbfbf`). Matching tiles show a "coded" badge. A picture that matches nothing is added plain. The sheet belongs to the open pack: opening another pack drops it, because makers use the same code colours for different things.
+
+```
+node tools/rcg.mjs pack list pack.zip --filter jacket        # size, packed size, method, CRC-32, name
+node tools/rcg.mjs pack extract pack.zip "folder/Jacket +.png" --out jacket.png
+```
+
 ## Agent skill
 
 `skill/SKILL.md` teaches an AI agent (Claude, Codex) to make an outfit from a plain request with the command-line tool: write an outfit file, check it, render `views.png`, look at it, fix it, and hand back the files and `spin.webp`. `skill/briefs/` has three example briefs and the outfit made for each. The tool never uploads; that stays the owner's job (`docs/UPLOAD.md`).
