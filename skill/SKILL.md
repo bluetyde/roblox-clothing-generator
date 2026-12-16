@@ -85,7 +85,9 @@ body's symmetry, not a flip of the sheet.
   `{ "id": "L2", "kind": "image", "src": "img:logo", "anchor": "torso.front", "x": 0.5, "y": 0.3, "scale": 0.4, "rot": 0 }`
   and `"images": { "logo": "data:image/png;base64,..." }`
 - **fill**: a colour or pattern on regions (a part such as `torso`, or a face such as `rarm.front`). `band` is
-  `[top, bottom]` as fractions of the part height. `color2` is the second colour of a pattern.
+  `[top, bottom]` as fractions of the part height. `color2` is the second colour of a pattern. Pattern sizes are
+  fixed: `Stripes` are 12-pixel horizontal bands, `Vertical stripes` 16-pixel columns, `Pinstripe` a 1-pixel line
+  every 16. For other widths or spacing, draw the stripes as `paint` lines.
   `{ "id": "L3", "kind": "fill", "regions": ["torso"], "color": "#c0392b", "color2": "#ffffff", "pattern": "Stripes", "band": [0.3, 0.5], "sym": true }`
 - **text**: words in a bundled pixel font (`pixel`, `bold`, `wide`), 1 to 40 characters. `size` is the letter height
   in template pixels (4 to 128). Optional `outline`, `outlineColor`, `shadow`, `shadowColor` (0 to 8 px).
@@ -95,6 +97,8 @@ body's symmetry, not a flip of the sheet.
   Strips: torso is 384 wide (front 0-128, left 128-192, back 192-320, right 320-384). Arms and legs are 256 wide
   (front 0-64, left 64-128, back 128-192, right 192-256). A `line` takes 2 points. With `sym: true` each stroke gets a mirrored copy.
   `{ "id": "L5", "kind": "paint", "sym": true, "strokes": [ { "tool": "line", "part": "rleg", "color": "#ffffff", "size": 7, "pts": [[224, 0], [224, 108]] } ] }`
+  That stroke is on the right face of the right leg, the outside of the leg; `sym` puts the copy on the left
+  face of the left leg, which is its outside. One torso stroke list can hold front and back strokes together.
 - **detail**: a parametric collar, cuffs, seams, pockets, zip or buttons. Name it in `detail`. Settings go in `params`.
   Details only draw on cloth unless `onSkin` is true.
   `{ "id": "L6", "kind": "detail", "detail": "buttons", "params": { "color": "#c9a227", "count": 3, "start": 0.3 } }`
@@ -119,6 +123,8 @@ on any warning, including these.
 - Garments drawn with a canvas (the `text`, `number` and `emblem` items) are skipped in Node. A warning names them.
   Use a `text` layer or an `image` layer instead.
 - jpeg and webp pictures in `images` are skipped in Node. Use PNG.
+- The garment list is short. When a request names something not in it, use the closest item recoloured and
+  say so in the hand-back. For example, cleats are `sneakers` with both colours black.
 - The tool never uploads and never calls Roblox. Uploading is the owner's job. Point to `docs/UPLOAD.md`
   and `docs/WRAPPING.md`.
 - Classic clothing only. No layered (3D) clothing. Clear pixels show skin. Check that is what you want.
