@@ -29,6 +29,7 @@ Pick garments, colour them, see them on a block character, and download the PNGs
 | `js/preview.js` | The block character. |
 | `js/zip.js` | The layers .zip. |
 | `js/codes.js` | Colour code sheets: replace a picture's code colours with overlays. |
+| `js/stylecheck.js` | Export-check notes: pieces drawn in different styles, and lines that stop at a seam of the body. |
 | `js/pdn.js` | Reads layered Paint.NET files and turns their layers into picture layers. |
 | `js/main.js` | The page. |
 
@@ -84,6 +85,8 @@ Exit 0 and a layer count on success; exit 1 for a file it cannot read, with the 
 **Only on the cloth below.** An image, text or paint layer with `"clip": true` shows only where the layers under it have drawn cloth: its alpha is multiplied by theirs. Use it for wear, dirt, stain and pattern overlays drawn on the whole sheet, so they do not land on bare skin. In the page, tick "Only on the cloth below" in the layer's settings.
 
 `node tools/rcg.mjs codes picture.png` prints a starter sheet for a picture. See `node tools/rcg.mjs list` for the format.
+
+**Do the pieces mesh?** Two notes in the export checks (the page's "Export checks" list, and `check` on the command line) catch stacked pieces that are drawn in different styles. They only ever make notes, never warnings, so `check --strict` is not affected. *Style:* each visible picture or garment layer on a sheet is measured on its own pixels (after its code sheet and base colour). Flat, hard-stepped shading is told apart from smooth gradients or a grainy texture, and, for flat pieces, 1 px outlines are told apart from thick ones. When the layers of one sheet differ clearly, the note names them, for example that 'jacket' uses soft gradients while 'vest' and 'boots' use flat steps. Layers that draw under about 500 pixels, or that are see-through or use a blend mode, are skipped. *Seams:* on every edge where two faces of one body part meet on the 3D body (the torso's front with its sides, around each arm and leg, a side with the top of the torso or an arm; the bottom faces are skipped because a sole or cuff changes colour on purpose), the composed sheet is compared across the edge. A strong line or colour edge that reaches the seam on one face but does not continue on the other is reported with the part, the two faces and the rows (or columns). Rows that R15 hides are left out. The measuring code is `js/stylecheck.js`; the thresholds are at the top of that file.
 
 ## Asset packs
 

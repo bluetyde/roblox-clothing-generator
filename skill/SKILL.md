@@ -142,6 +142,11 @@ R6 shows all rows. If the owner wants both rigs, design for R15. On an `r15` out
 `check` prints a warning when the drawn pixels of a text layer, or of an image layer on a face or strip, fall on
 these rows, and names the layer. An image layer on the whole sheet (a garment picture, an imported layer) gets a
 note instead, since cloth running through those rows is normal. `check --strict` exits 1 on any warning.
+`check` also prints notes (never warnings) when stacked pieces do not mesh. A "not shaded the same way" or "not the
+same thickness" note means pieces on one sheet are drawn in different styles (flat steps against soft gradients or
+grain, 1 px against thick outlines): pick pieces from one style, or say so in the hand-back. A "stops where two faces
+meet" note means a line or colour edge ends at a seam of the body (for example a stripe on the torso front that does
+not reach the side); it names the part, the faces and the rows. These are hints, so look at the render before acting.
 
 ## Limits
 
