@@ -178,6 +178,9 @@
       if (layer.kind === "image" && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) baseControls();
       slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
       select2("Blend", P.BLENDS.map(b => [b, b]), layer.blend || "normal", v => { layer.blend = v; });
+      // Clip: show only over the cloth below (for wear, dirt and pattern overlays), never on bare skin.
+      if (layer.kind === "image" || layer.kind === "text" || layer.kind === "paint")
+        check("Only on the cloth below", () => layer.clip === true, v => { if (v) layer.clip = true; else delete layer.clip; });
       box.replaceChildren(form);
 
       // Base colour (js/codes.js applyBase): fills the inside of the template faces under a 585x559 picture.

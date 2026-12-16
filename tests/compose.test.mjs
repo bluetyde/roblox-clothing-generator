@@ -59,6 +59,28 @@ test("a full-size picture lands pixel for pixel; a half-opaque one blends", () =
   assert.equal(half[0], data[0]);
 });
 
+test("a clipped picture shows only over the cloth below it", () => {
+  const { W, H } = template, cloth = new Uint8ClampedArray(W * H * 4), red = new Uint8ClampedArray(W * H * 4);
+  // Cloth: opaque grey on the left half of the sheet, half-see-through on row 0 of the right half, clear elsewhere.
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    if (x < 290) cloth.set([100, 100, 100, 255], i); else if (y === 0) cloth.set([100, 100, 100, 128], i);
+  }
+  for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+  const project = P.blank();
+  project.images.c = project.images.r = "data:image/png;base64,AA==";
+  P.addLayer(project, "shirt", { kind: "image", src: "img:c", anchor: "sheet", x: 0.5, y: 0.5, scale: 1 });
+  P.addLayer(project, "shirt", { kind: "image", src: "img:r", anchor: "sheet", x: 0.5, y: 0.5, scale: 1, clip: true });
+  assert.deepEqual(P.validate(project), []);
+  const px = (s, x, y) => [...s.subarray((y * W + x) * 4, (y * W + x) * 4 + 4)];
+  const out = compose.render(project, { c: { width: W, height: H, data: cloth }, r: { width: W, height: H, data: red } }).shirt;
+  assert.deepEqual(px(out, 10, 10), [255, 0, 0, 255]);    // over opaque cloth: the overlay shows fully
+  assert.deepEqual(px(out, 400, 10), [0, 0, 0, 0]);       // over nothing (skin shows there): nothing
+  assert.equal(px(out, 400, 0)[3], 192);                  // over half-see-through cloth: the overlay is half too (128 over 128), not 255
+  project.sheets.shirt[1].clip = "yes";
+  assert.ok(P.validate(project).some(e => /clip/.test(e.path || e.message || String(e))));
+});
+
 test("undo and redo step through changes; quick changes of one thing are one step", () => {
   const project = P.create();
   let time = 0;

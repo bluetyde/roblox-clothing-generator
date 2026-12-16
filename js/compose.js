@@ -447,6 +447,13 @@
       used.add(slot);
       let hit = cache.get(slot);
       if (hit?.key !== key) cache.set(slot, hit = { key, data: make() });
+      // `clip`: a picture, text or paint layer shows only over the cloth composed below it (its alpha times theirs),
+      // so a wear or dirt overlay stays off bare skin. The cached pixels stay unclipped.
+      if (layer.clip === true && under && hit.data && (layer.kind === "image" || layer.kind === "text" || layer.kind === "paint")) {
+        const out = new Uint8ClampedArray(hit.data);
+        for (let i = 3; i < out.length; i += 4) if (out[i]) out[i] = (out[i] * under[i]) / 255;
+        return out;
+      }
       return hit.data;
     }
 

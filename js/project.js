@@ -176,6 +176,7 @@
         if (layer.opacity !== undefined && !(isNum(layer.opacity) && layer.opacity >= 0 && layer.opacity <= 1)) bad(`${at}.opacity`, "must be a number from 0 to 1");
         if (layer.blend !== undefined && !BLENDS.includes(layer.blend)) bad(`${at}.blend`, `unknown blend ${JSON.stringify(layer.blend)}; use ${BLENDS.join(", ")}`);
         if (layer.locked !== undefined && typeof layer.locked !== "boolean") bad(`${at}.locked`, "must be true or false");
+        if (layer.clip !== undefined && typeof layer.clip !== "boolean") bad(`${at}.clip`, "must be true or false");
         if (layer.name !== undefined && !(typeof layer.name === "string" && layer.name.length <= 60)) bad(`${at}.name`, "must be text of 60 characters or fewer");
         if (layer.sym !== undefined && typeof layer.sym !== "boolean") bad(`${at}.sym`, "must be true or false");
         if (layer.kind === "garment") checkGarment(layer, sheet, at, bad);
