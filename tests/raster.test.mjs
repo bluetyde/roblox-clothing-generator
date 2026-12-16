@@ -83,14 +83,13 @@ test("r15: UpperArm shows the top of the arm-front rectangle and the Hand the bo
   const shirt = sheet((x, y) => (x >= rx && x < rx + rw && y >= ry && y < ry + rh ? [y - ry, 0, 0, 255] : [0, 0, 0, 255]));
   const S = 2;
   const f = raster.render({ rig: rigs.r15, sheets: { shirt }, skin: "#c9a27e", width: SIZE, height: SIZE, scale: S, lighting: false, shadow: false });
-  const redAt = name => {
-    const [x0, x1, y0, y1, , z1] = rigs.r15.boxes.find(b => b.name === name).box;
+  // The middle of each piece shows the middle row of its own slice of the arm-front rectangle.
+  for (const name of ["RightUpperArm", "RightLowerArm", "RightHand"]) {
+    const { box: [x0, x1, y0, y1, , z1], faces } = rigs.r15.boxes.find(b => b.name === name);
     const [sx, sy] = toScreen(S, 0, [(x0 + x1) / 2, (y0 + y1) / 2, z1]).map(Math.floor);
-    return px(f, sx, sy)[0];
-  };
-  assert.ok(Math.abs(redAt("RightUpperArm") - 38) <= 1, `upper ${redAt("RightUpperArm")}`);
-  assert.ok(Math.abs(redAt("RightLowerArm") - 96) <= 1, `lower ${redAt("RightLowerArm")}`);
-  assert.ok(Math.abs(redAt("RightHand") - 121) <= 1, `hand ${redAt("RightHand")}`);
+    const want = faces.front.rect[1] + faces.front.rect[3] / 2 - ry, got = px(f, sx, sy)[0];
+    assert.ok(Math.abs(got - want) <= 1, `${name}: row ${got}, want ${want}`);
+  }
 });
 
 test("36 frames of 512x512 render in under 2 s", () => {
