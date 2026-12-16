@@ -8,17 +8,18 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { join, resolve } from "node:path";
 import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "items", "outfit", "project", "compose", "rigs", "raster", "zip", "png", "webp"])
+for (const file of ["template", "fabric", "items", "outfit", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
-const { project: P, compose, raster, rigs, png, webp, items, outfit: O, template } = RCG;
+const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template } = RCG;
 
 const USAGE = `usage:
   node tools/rcg.mjs list
-  node tools/rcg.mjs check  <outfit.rcg.json>
+  node tools/rcg.mjs check  <outfit.rcg.json> [--strict]
   node tools/rcg.mjs render <outfit.rcg.json> --out <dir> [--sheets] [--views] [--turntable]
         [--rig r6|r15] [--frames N] [--size S] [--pitch DEG] [--bg "#rrggbb"|transparent]
 
+  --strict     (check) exit 1 when the export checks find a warning.
   --sheets     shirt.png, pants.png (585x559) and tshirt.png (512x512)
   --views      views.png: 8 labelled views on a 4x2 grid
   --turntable  spin.webp: looping animation (default 36 frames, 512x512, 12 fps)
@@ -73,6 +74,13 @@ function decodeImages(project, warn) {
     catch (e) { throw new Fail(`images.${key}: cannot read the PNG (${e.message})`); }
   }
   return images;
+}
+
+// Run the export checks on the finished sheets and print them on stderr. Returns the results.
+function exportChecks(project, sheets, images) {
+  const results = checks.run(project, sheets, images);
+  for (const r of results) process.stderr.write(`${{ info: "note", warn: "warning" }[r.level] || r.level}: ${r.message}\n`);
+  return results;
 }
 
 // ---- Commands ------------------------------------------------------------------------------------------
@@ -145,6 +153,7 @@ function render(file, flags) {
   warnings(project).forEach(warn);
   const images = decodeImages(project, warn);
   const sheets = compose.render(project, images);
+  exportChecks(project, sheets, images);
 
   const out = resolve(flags.out);
   mkdirSync(out, { recursive: true });
@@ -183,7 +192,7 @@ function render(file, flags) {
 
 // ---- Main ----------------------------------------------------------------------------------------------
 
-const BOOLEAN = new Set(["sheets", "views", "turntable"]);
+const BOOLEAN = new Set(["sheets", "views", "turntable", "strict"]);
 function parseArgs(argv) {
   const positional = [], flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -205,7 +214,10 @@ try {
   else if (command === "check") {
     const project = load(file);
     warnings(project).forEach(w => process.stderr.write(`warning: ${w}\n`));
+    const images = decodeImages(project, w => process.stderr.write(`warning: ${w}\n`));
+    const results = exportChecks(project, compose.render(project, images), images);
     process.stdout.write(`ok: ${file} (${P.SHEETS.map(s => `${s} ${project.sheets[s].length}`).join(", ")} layers)\n`);
+    if (results.some(r => r.level === "error" || (flags.strict && r.level === "warn"))) process.exit(1);
   } else if (command === "render") process.stdout.write(render(file, flags).join("\n") + "\n");
   else if (!command || command === "help" || command === "--help") process.stdout.write(USAGE + "\n");
   else throw new Fail(`unknown command ${JSON.stringify(command)}\n${USAGE}`, 2);

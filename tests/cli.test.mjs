@@ -61,3 +61,14 @@ test("spin.webp is a looping animation of 36 frames under 2 MB", () => {
   assert.equal(loop, 0, "loop count 0 = forever");
   assert.deepEqual([...durations], [83], "12 fps");
 });
+
+test("check --strict exits 1 on an outfit with a warning; plain check exits 0", () => {
+  const blank = join(tmp, "blank.rcg.json");
+  const outfit = JSON.parse(readFileSync(EXAMPLE, "utf8"));
+  outfit.sheets = { shirt: [], pants: [], tshirt: [] };
+  writeFileSync(blank, JSON.stringify(outfit));
+  const plain = run(["check", blank]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stderr, /warning: Nothing is drawn on the shirt picture/);
+  assert.equal(run(["check", blank, "--strict"]).status, 1);
+});

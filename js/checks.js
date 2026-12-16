@@ -1,0 +1,181 @@
+// Export checks: what to look at before the pictures go to Roblox. The core is DOM-free; `panel` is the one
+// DOM helper.
+//
+//   const results = RCG.checks.run(project, sheets, images?);
+//   // -> [{ level: "error" | "warn" | "info", code, message, sheet, layer? }]
+//   RCG.checks.panel(container, results);
+//
+// `sheets` is { shirt, pants, tshirt }: RGBA arrays as compose.render makes them (or { width, height, data }).
+// `images` is optional: the decoded pictures { key: { width, height } }. Without it a PNG's size is read from its
+// data URL, and any other picture is taken as square.
+(function (RCG) {
+  "use strict";
+  const { W, H, RECTS, PARTS } = RCG.template;
+  const TSHIRT = 512;
+  const SIZES = { shirt: [W, H], pants: [W, H], tshirt: [TSHIRT, TSHIRT] };
+
+  // Template rows (0-127 down a face) that never show on the R15 body, from docs/WRAPPING.md. [from, to) in rows.
+  const HIDDEN = {
+    torso: { name: "torso", bands: [[94, 96]] },
+    rarm: { name: "arm", bands: [[63, 64], [110, 112]] },
+    larm: { name: "arm", bands: [[63, 64], [110, 112]] },
+    rleg: { name: "leg", bands: [[0, 19], [61, 64], [108, 112]] },
+    lleg: { name: "leg", bands: [[0, 19], [61, 64], [108, 112]] },
+  };
+  const SIDES = ["front", "back", "right", "left"];
+
+  const add = (out, level, code, message, sheet, layer) => out.push(layer ? { level, code, message, sheet, layer } : { level, code, message, sheet });
+  const label = n => n.toLocaleString("en-US");
+
+  // ---- Pixel checks --------------------------------------------------------------------------------------
+
+  function unpack(sheet, sheets) {
+    const s = sheets?.[sheet];
+    if (!s) return null;
+    return s.data ? { data: s.data, length: s.data.length, width: s.width, height: s.height } : { data: s, length: s.length };
+  }
+
+  // 1 where the template has a face (shirt and pants), else 0.
+  const masks = {};
+  function maskOf(sheet) {
+    if (masks[sheet]) return masks[sheet];
+    const m = masks[sheet] = new Uint8Array(W * H);
+    for (const part of PARTS[sheet])
+      for (const [x, y, w, h] of Object.values(RECTS[part]))
+        for (let j = y; j < y + h; j++) m.fill(1, j * W + x, j * W + x + w);
+    return m;
+  }
+
+  function pixelChecks(sheet, pic, out) {
+    const [w, h] = SIZES[sheet], data = pic.data, total = w * h;
+    if (pic.length !== total * 4 || (pic.width && (pic.width !== w || pic.height !== h))) {
+      add(out, "error", "size", `The ${sheet} picture is the wrong size. Roblox needs ${w} by ${h} pixels.`, sheet);
+      return;
+    }
+    let drawn = 0, opaque = 0, semi = 0, clear = 0, outside = 0;
+    const mask = sheet === "tshirt" ? null : maskOf(sheet);
+    for (let i = 0, p = 0; p < total; i += 4, p++) {
+      const a = data[i + 3];
+      if (a) drawn++;
+      if (a === 255) opaque++;
+      const inFace = !mask || mask[p];
+      if (inFace) { if (a === 0) clear++; else if (a < 255) semi++; }
+      else if (a) outside++;
+    }
+    if (!drawn) {
+      add(out, sheet === "tshirt" ? "info" : "warn", "empty",
+        sheet === "tshirt" ? "The T-shirt picture is empty. That is fine if you do not plan to upload a T-shirt."
+          : `Nothing is drawn on the ${sheet} picture. Roblox would show only bare skin.`, sheet);
+      return;
+    }
+    if (sheet === "tshirt") {
+      if (opaque === total) add(out, "info", "tshirt-covers-all", "The T-shirt picture covers all of its square. It hides the shirt under it. Leave clear space where the shirt should show.", sheet);
+    } else if (clear) {
+      add(out, "info", "skin-shows", `${label(clear)} pixels of the ${sheet} picture, on parts of the body that Roblox shows, are fully clear. Skin shows through there.`, sheet);
+    }
+    if (semi) add(out, "info", "semi-transparent", `${label(semi)} pixels of the ${sheet} picture are partly see-through. The skin or the shirt under them will show through, so they may look different in Roblox.`, sheet);
+    if (outside) add(out, "warn", "outside-template", `${label(outside)} pixels of the ${sheet} picture are drawn outside the template's squares. Roblox ignores them.`, sheet);
+  }
+
+  // ---- Where a picture or text layer lies on the sheet ---------------------------------------------------
+
+  function pictureSize(layer, project, images) {
+    if (layer.kind === "text") return [1, layer.aspect > 0 ? 1 / layer.aspect : 4];   // text: a wide box unless the layer says
+    const key = /^img:(.+)$/.exec(layer.src || "")?.[1];
+    const decoded = key && images?.[key];
+    if (decoded?.width && decoded?.height) return [decoded.width, decoded.height];
+    const url = key && project.images?.[key];
+    if (typeof url === "string" && url.startsWith("data:image/png;base64,") && typeof atob === "function") {
+      try {
+        const b = atob(url.slice(22, 22 + 32));
+        const dword = at => ((b.charCodeAt(at) << 24) | (b.charCodeAt(at + 1) << 16) | (b.charCodeAt(at + 2) << 8) | b.charCodeAt(at + 3)) >>> 0;
+        const pw = dword(16), ph = dword(20);
+        if (pw > 0 && ph > 0) return [pw, ph];
+      } catch { /* fall through: take it as square */ }
+    }
+    return [1, 1];
+  }
+
+  // The box a layer covers, in sheet pixels: [x0, y0, x1, y1], cut to its anchor area. Same placement as compose.
+  function boxOf(layer, project, images) {
+    const anchor = layer.anchor || "sheet", [part, face] = anchor.split(".");
+    const rect = anchor === "sheet" ? [0, 0, W, H] : RECTS[part]?.[face];
+    if (!rect) return null;
+    const [rx, ry, rw, rh] = rect, [iw, ih] = pictureSize(layer, project, images);
+    const k = ((layer.scale ?? 1) * rw) / Math.max(iw, ih), dw = iw * k, dh = ih * k;
+    const rot = ((layer.rot || 0) * Math.PI) / 180, c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
+    const hw = (dw * c + dh * s) / 2, hh = (dw * s + dh * c) / 2;
+    const cx = rx + (layer.x ?? 0.5) * rw, cy = ry + (layer.y ?? 0.5) * rh;
+    return [Math.max(rx, cx - hw), Math.max(ry, cy - hh), Math.min(rx + rw, cx + hw), Math.min(ry + rh, cy + hh), anchor];
+  }
+
+  function cutRowChecks(project, images, out) {
+    for (const sheet of ["shirt", "pants"]) for (const layer of project.sheets[sheet] || []) {
+      if (layer.hidden || (layer.kind !== "image" && layer.kind !== "text")) continue;
+      const box = boxOf(layer, project, images);
+      if (!box || box[2] <= box[0] || box[3] <= box[1]) continue;
+      const [x0, y0, x1, y1, anchor] = box, hit = [];
+      const parts = anchor === "sheet" ? PARTS[sheet] : PARTS[sheet].filter(p => p === anchor.split(".")[0]);
+      for (const part of parts) {
+        const { name, bands } = HIDDEN[part], found = [];
+        for (const face of SIDES) {
+          if (anchor !== "sheet" && anchor !== `${part}.${face}`) continue;
+          const [rx, ry, rw, rh] = RECTS[part][face];
+          if (x1 <= rx || x0 >= rx + rw) continue;
+          const r0 = Math.max(y0, ry) - ry, r1 = Math.min(y1, ry + rh) - ry;
+          if (r1 <= r0) continue;
+          for (const [a, b] of bands) if (r0 < b && r1 > a && !found.includes(`${a}-${b}`)) found.push(`${a}-${b}`);
+        }
+        if (found.length) hit.push(`${name === "torso" ? "the torso" : `the ${name}s`} (rows ${found.join(", ")})`);
+      }
+      if (!hit.length) continue;
+      const name = layer.kind === "text" ? "text layer" : "picture layer";
+      add(out, "warn", "cut-rows",
+        `The ${name} ${layer.id} on the ${sheet} sheet crosses rows that are hidden on an R15 body: ${hit.join(" and ")}. Roblox cuts the design there on R15. Move it off those rows.`,
+        sheet, layer.id);
+    }
+  }
+
+  // ---- Public --------------------------------------------------------------------------------------------
+
+  function run(project, sheets, images) {
+    const out = [];
+    for (const sheet of Object.keys(SIZES)) {
+      const pic = unpack(sheet, sheets);
+      if (pic) pixelChecks(sheet, pic, out);
+    }
+    if (project && project.rig === "r15" && project.sheets) cutRowChecks(project, images, out);
+    return out;
+  }
+
+  const ICONS = { error: "[x]", warn: "[!]", info: "[i]" };
+
+  /** Fill `container` with the list of results. Text only. A result gets the class rcg-check and rcg-check-<level>. */
+  function panel(container, results) {
+    const doc = container.ownerDocument;
+    container.textContent = "";
+    const list = doc.createElement("ul");
+    list.className = "rcg-checks";
+    if (!results.length) {
+      const li = doc.createElement("li");
+      li.className = "rcg-check rcg-check-ok";
+      li.textContent = "[ok] No problems found.";
+      list.appendChild(li);
+    }
+    for (const r of results) {
+      const li = doc.createElement("li");
+      li.className = `rcg-check rcg-check-${r.level}`;
+      const icon = doc.createElement("span");
+      icon.className = "rcg-check-icon";
+      icon.textContent = ICONS[r.level] || "[i]";
+      icon.setAttribute("aria-label", r.level);
+      li.appendChild(icon);
+      li.appendChild(doc.createTextNode(" " + r.message));
+      list.appendChild(li);
+    }
+    container.appendChild(list);
+    return list;
+  }
+
+  RCG.checks = { run, panel, HIDDEN };
+})(globalThis.RCG || (globalThis.RCG = {}));
