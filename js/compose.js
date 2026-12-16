@@ -380,6 +380,22 @@
   const mapped = new Map();
   // `base` fills the inside of the template faces under a sheet-anchored 585x559 picture (codes.applyBase).
   function codedImage(layer, image, project, sheetName, images) {
+    // Stage 1, part tools (js/parttools.js): limbs, shift, trim on a whole-sheet picture. Later stages see the result.
+    const PT = RCG.parttools;
+    if (PT && PT.active(layer) && (layer.anchor || "sheet") === "sheet" && (sheetName === "shirt" || sheetName === "pants") && PT.fits(image)) {
+      const sig = PT.signature(layer), id = `${imageId(image)}${sig}|${sheetName}`;
+      let moved = mapped.get(id);
+      if (!moved) {
+        moved = PT.apply(image, layer);
+        if (mapped.size >= 24) mapped.delete(mapped.keys().next().value);
+        mapped.set(id, moved);
+      }
+      const rest = codedStages(layer, moved, project, sheetName, images);
+      return { image: rest.image, sig: sig + rest.sig };
+    }
+    return codedStages(layer, image, project, sheetName, images);
+  }
+  function codedStages(layer, image, project, sheetName, images) {
     const sheet = layer.codes && project.codeSheets?.[layer.codes];
     const base = RCG.codes && typeof layer.base === "string" && /^#[0-9a-f]{6}$/i.test(layer.base) && (layer.anchor || "sheet") === "sheet"
       && (sheetName === "shirt" || sheetName === "pants") && RCG.codes.baseFits(image) ? layer.base.toLowerCase() : "";

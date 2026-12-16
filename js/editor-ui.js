@@ -176,12 +176,72 @@
       }
       if (layer.kind === "image" && RCG.codes) codeControls();
       if (layer.kind === "image" && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) baseControls();
+      if (layer.kind === "image" && RCG.parttools && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) partControls();
       slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
       select2("Blend", P.BLENDS.map(b => [b, b]), layer.blend || "normal", v => { layer.blend = v; });
       // Clip: show only over the cloth below (for wear, dirt and pattern overlays), never on bare skin.
       if (layer.kind === "image" || layer.kind === "text" || layer.kind === "paint")
         check("Only on the cloth below", () => layer.clip === true, v => { if (v) layer.clip = true; else delete layer.clip; });
       box.replaceChildren(form);
+
+      // Body parts (js/parttools.js): move a part's side faces up or down, copy or mirror a limb, trim a band.
+      // Every edit changes layer.shift / layer.limbs / layer.trim and goes through api.commit(), so undo works.
+      function partControls() {
+        const PT = RCG.parttools, image = api.pictures()[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+        if (!image || !PT.fits(image)) return;
+        const parts = PARTS[sheetName()], limbsOf = parts.filter(p => PT.PAIRS[p]), tidy = key => { if (Array.isArray(layer[key]) ? !layer[key].length : !Object.keys(layer[key] || {}).length) delete layer[key]; };
+        form.append(el("span", { className: "note", textContent: "Body parts" }), el("span", { className: "note", textContent: "Move, copy or trim parts of the picture without editing it." }));
+        for (const part of parts) {
+          const h = RCG.template.RECTS[part].front[3];
+          slider(`${PART_NAMES[part]} up / down`, `shift-${part}`, -h, h, () => layer.shift?.[part] || 0, v => {
+            if (v) (layer.shift ||= {})[part] = v; else { delete layer.shift?.[part]; tidy("shift"); }
+          });
+        }
+        const partSelect = (value, put, list = parts) => {
+          const s = el("select", {}, ...list.map(p => el("option", { value: p, textContent: PART_NAMES[p] })));
+          s.value = value; s.disabled = locked; s.addEventListener("change", () => { put(s.value); api.commit(); renderInspector(); });
+          return s;
+        };
+        const remove = (key, i) => {
+          const b = el("button", { type: "button", textContent: "Remove", disabled: locked });
+          b.addEventListener("click", () => { layer[key].splice(i, 1); tidy(key); api.commit(); renderInspector(); });
+          return b;
+        };
+        (layer.limbs || []).forEach((l, i) => {
+          const from = partSelect(l.from, v => { l.from = v; if (PT.PAIRS[v] !== l.to) l.to = PT.PAIRS[v] || l.to; }, limbsOf);
+          const to = partSelect(l.to, v => { l.to = v; if (PT.PAIRS[v] !== l.from) l.from = PT.PAIRS[v] || l.from; }, limbsOf);
+          const mode = el("select", {}, ...PT.MODES.map(m => el("option", { value: m, textContent: { copy: "copy", move: "move", swap: "swap" }[m] })));
+          mode.value = l.mode; mode.disabled = locked; mode.addEventListener("change", () => { l.mode = mode.value; api.commit(); });
+          form.append(el("span", { textContent: `Limb ${i + 1}` }), el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, mode, from, el("span", { textContent: "to" }), to, remove("limbs", i)));
+        });
+        const addLimb = el("button", { type: "button", textContent: "Add limb copy", disabled: locked || !parts.some(p => PT.PAIRS[p]), title: "Mirror one arm onto the other (or one leg onto the other)" });
+        addLimb.addEventListener("click", () => {
+          const from = parts.find(p => PT.PAIRS[p]);
+          (layer.limbs ||= []).push({ from, to: PT.PAIRS[from], mode: "copy" }); api.commit(); renderInspector();
+        });
+        (layer.trim || []).forEach((t, i) => {
+          const part = partSelect(t.part, v => { t.part = v; });
+          form.append(el("span", { textContent: `Trim ${i + 1}` }), el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, part, remove("trim", i)));
+          const range = (label, key) => {
+            const input = row(`  ${label} %`, el("input", { type: "range", min: 0, max: 100, step: 1, value: Math.round(t[key] * 100) }));
+            input.addEventListener("input", () => { t[key] = +input.value / 100; api.commit(group(`trim${i}${key}`)); });
+          };
+          range("from top", "from"); range("to", "to");
+          form.append(el("span"), el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, ...PT.SIDES.map(f => {
+            const c = el("input", { type: "checkbox", checked: !t.faces || t.faces.includes(f), disabled: locked });
+            c.addEventListener("change", () => {
+              const on = new Set(t.faces || PT.SIDES); if (c.checked) on.add(f); else on.delete(f);
+              if (!on.size) { c.checked = true; return; }
+              if (on.size === PT.SIDES.length) delete t.faces; else t.faces = PT.SIDES.filter(x => on.has(x));
+              api.commit();
+            });
+            return el("label", { style: "display:inline-flex;gap:3px" }, c, el("span", { textContent: FACE_NAMES[f] }));
+          })));
+        });
+        const addTrim = el("button", { type: "button", textContent: "Add trim", disabled: locked, title: "Clear a band of a part's side faces, for example to shorten a sleeve" });
+        addTrim.addEventListener("click", () => { (layer.trim ||= []).push({ part: parts[1] || parts[0], from: 0.7, to: 1 }); api.commit(); renderInspector(); });
+        form.append(el("span"), el("div", { style: "display:flex;gap:8px" }, addLimb, addTrim));
+      }
 
       // Base colour (js/codes.js applyBase): fills the inside of the template faces under a 585x559 picture.
       function baseControls() {

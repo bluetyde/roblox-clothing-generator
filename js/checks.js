@@ -156,6 +156,35 @@
     }
   }
 
+  // ---- Part tools (js/parttools.js) ----------------------------------------------------------------------
+
+  // Part tools only work on a 585x559 picture on the whole sheet: say so when they would do nothing. On R15, a
+  // limb, shift or trim that puts art into rows that are hidden there (and had none before) is a warning.
+  function partToolChecks(project, images, out) {
+    const PT = RCG.parttools;
+    if (!PT || !images) return;
+    for (const sheet of ["shirt", "pants"]) for (const layer of project.sheets[sheet] || []) {
+      if (layer.hidden || layer.kind !== "image" || !PT.active(layer)) continue;
+      const pic = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+      if ((layer.anchor || "sheet") !== "sheet" || (pic && !PT.fits(pic))) {
+        add(out, "info", "parttools-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has part tools (limbs, shift or trim), but they only work for a ${W} by ${H} picture on the whole sheet. They are ignored.`, sheet, layer.id);
+        continue;
+      }
+      if (!pic || project.rig !== "r15") continue;
+      const after = PT.apply(pic, layer), hit = new Set();
+      for (const part of PARTS[sheet]) for (const [a, b] of HIDDEN[part].bands) for (const face of SIDES) {
+        const [rx, ry, rw] = RECTS[part][face];
+        let fresh = false;
+        for (let y = ry + a; y < ry + b && !fresh; y++) for (let x = rx; x < rx + rw; x++) {
+          const o = (y * W + x) * 4;
+          if (after.data[o + 3] && !pic.data[o + 3]) { fresh = true; break; }
+        }
+        if (fresh) hit.add(`the ${{ torso: "torso", rarm: "right arm", larm: "left arm", rleg: "right leg", lleg: "left leg" }[part]} (rows ${a}-${b})`);
+      }
+      if (hit.size) add(out, "warn", "parttools-hidden-rows", `The part tools of the picture layer ${layer.id} on the ${sheet} sheet move art into rows that are hidden on an R15 body: ${[...hit].join(", ")}. Roblox cuts the design there. Change the move, copy or trim.`, sheet, layer.id);
+    }
+  }
+
   // ---- Colour coded pictures -----------------------------------------------------------------------------
 
   // A coded layer whose picture has colours that no code in its sheet matches: say how many and how many pixels.
@@ -193,6 +222,7 @@
       if (pic) pixelChecks(sheet, pic, out);
     }
     if (project && project.sheets) codeChecks(project, images, out);
+    if (project && project.sheets) partToolChecks(project, images, out);
     if (project && project.rig === "r15" && project.sheets) cutRowChecks(project, images, out);
     return out;
   }

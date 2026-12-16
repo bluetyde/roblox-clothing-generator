@@ -93,6 +93,14 @@ body's symmetry, not a flip of the sheet.
   With a base, `"texture": "img:<key>"` (a project picture, tiled from the sheet's top-left at its own size),
   `"textureBlend"` (`multiply` default, `overlay`, `normal`) and `"textureOpacity"` (0 to 1, default 1) lay a fabric
   texture over the base colour, under the picture. Example: `"base": "#2d4a6b", "texture": "img:denim", "textureBlend": "multiply", "textureOpacity": 0.6`
+  Part tools, same conditions as `base` (whole sheet, 585x559 picture; else ignored, and `check` says so), run first,
+  before codes and base, in this order. `"limbs": [{ "from": "larm", "to": "rarm", "mode": "copy" }]` mirrors one arm
+  (or leg) onto the other: outer side onto outer side, every face flipped left to right; `copy` keeps the source,
+  `move` clears it, `swap` exchanges the two. Clear holes in the source show what is on the target. `"shift": { "larm": -12 }`
+  moves a part's four side faces together by that many rows (negative is up); top and bottom stay; vacated rows are
+  clear. `"trim": [{ "part": "larm", "from": 0.7, "to": 1, "faces": ["front"] }]` clears that band of the side faces
+  (fractions of the height, 0 at the top; `faces` optional, default all four sides). `check` warns when these put art
+  into rows that are hidden on R15.
   Any image, text or paint layer may have `"clip": true`: it then shows only over the cloth composed below it (its
   alpha times theirs), so a wear, dirt or pattern overlay stays off bare skin. Put the clipped layer above the garment.
 - **fill**: a colour or pattern on regions (a part such as `torso`, or a face such as `rarm.front`). `band` is

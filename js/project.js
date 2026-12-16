@@ -216,6 +216,7 @@
     for (const k of ["x", "y", "rot"]) if (layer[k] !== undefined && !isNum(layer[k])) bad(`${at}.${k}`, "must be a number");
     if (layer.scale !== undefined && !(isNum(layer.scale) && layer.scale > 0)) bad(`${at}.scale`, "must be a number above 0");
     if (layer.mirror !== undefined && typeof layer.mirror !== "boolean") bad(`${at}.mirror`, "must be true or false");
+    if (RCG.parttools) RCG.parttools.validate(layer, sheet, at, bad);
   }
 
   const partsOf = sheet => PARTS[sheet === "tshirt" ? "shirt" : sheet];
