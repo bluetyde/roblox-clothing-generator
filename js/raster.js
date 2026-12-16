@@ -66,7 +66,71 @@
       }
     }
 
+    // One pixel of a sheet-textured surface: skin, then each layer's texel at (s, t) of the rect, then shade.
+    function texel(i, layers, rect, s, t, shade) {
+      let r = skin[0], g = skin[1], bl = skin[2];
+      if (rect) {
+        const [rx, ry, rw, rh] = rect;
+        const tx0 = Math.floor(rx), ty0 = Math.floor(ry), tx1 = Math.max(Math.ceil(rx + rw) - 1, tx0), ty1 = Math.max(Math.ceil(ry + rh) - 1, ty0);
+        for (let li = 0; li < layers.length; li++) {
+          const sh = layers[li];
+          let tx = Math.floor(rx + s * rw), ty = Math.floor(ry + t * rh);
+          tx = tx < tx0 ? tx0 : tx > tx1 ? tx1 : tx;
+          ty = ty < ty0 ? ty0 : ty > ty1 ? ty1 : ty;
+          const o = (ty * sh.width + tx) * 4, ta = sh.data[o + 3];
+          if (ta === 255) { r = sh.data[o]; g = sh.data[o + 1]; bl = sh.data[o + 2]; }
+          else if (ta) {
+            const f = ta / 255;
+            r = sh.data[o] * f + r * (1 - f); g = sh.data[o + 1] * f + g * (1 - f); bl = sh.data[o + 2] * f + bl * (1 - f);
+          }
+        }
+      }
+      if (shade) { r = r * (1 - shade) + 8 * shade; g = g * (1 - shade) + 6 * shade; bl = bl * (1 - shade) + 14 * shade; }
+      const o = i * 4;
+      data[o] = r; data[o + 1] = g; data[o + 2] = bl; data[o + 3] = 255;
+    }
+
+    // A bevelled piece (rigs.js facets): flat triangles, each textured from one face's rect, lit by its own normal.
+    function drawFacets(part) {
+      const [x0, x1, y0, y1, z0, z1] = part.box, mc = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
+      for (const fc of part.facets) {
+        const [p0, p1, p2] = fc.p;
+        const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        const len = Math.hypot(n[0], n[1], n[2]);
+        if (len < 1e-9) continue;
+        const out = (p0[0] + p1[0] + p2[0]) / 3 - mc[0], up = (p0[1] + p1[1] + p2[1]) / 3 - mc[1], fw = (p0[2] + p1[2] + p2[2]) / 3 - mc[2];
+        const sign = n[0] * out + n[1] * up + n[2] * fw < 0 ? -1 / len : 1 / len;
+        n = n.map(v => v * sign);
+        const nr = rot(n[0], n[1], n[2]);
+        if (nr[2] <= 0.002) continue;
+        const shade = lighting ? 0.34 * (1 - Math.max(0, nr[0] * LIGHT[0] + nr[1] * LIGHT[1] + nr[2] * LIGHT[2])) : 0;
+        const q = fc.p.map(p => { const r = rot(p[0], p[1] - fit.centreY, p[2]); return [ox + S * r[0], oy - S * r[1], r[2]]; });
+        const area = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
+        if (Math.abs(area) < 1e-9) continue;
+        const face = part.faces[fc.face], rect = face && face.rect, layers = [];
+        if (rect) for (const name of face.sheets) if (sheets[name] && sheets[name].data) layers.push(sheets[name]);
+        const xa = Math.max(0, Math.floor(Math.min(q[0][0], q[1][0], q[2][0]) - 1)), xb = Math.min(W - 1, Math.ceil(Math.max(q[0][0], q[1][0], q[2][0]) + 1));
+        const ya = Math.max(0, Math.floor(Math.min(q[0][1], q[1][1], q[2][1]) - 1)), yb = Math.min(H - 1, Math.ceil(Math.max(q[0][1], q[1][1], q[2][1]) + 1));
+        const [st0, st1, st2] = fc.st, inv = 1 / area;
+        for (let y = ya; y <= yb; y++) {
+          const py = y + 0.5;
+          for (let x = xa; x <= xb; x++) {
+            const px = x + 0.5;
+            const w0 = ((q[1][0] - px) * (q[2][1] - py) - (q[1][1] - py) * (q[2][0] - px)) * inv;
+            const w1 = ((q[2][0] - px) * (q[0][1] - py) - (q[2][1] - py) * (q[0][0] - px)) * inv, w2 = 1 - w0 - w1;
+            if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6) continue;
+            const z = w0 * q[0][2] + w1 * q[1][2] + w2 * q[2][2], i = y * W + x;
+            if (z <= depth[i]) continue;
+            depth[i] = z;
+            texel(i, layers, rect, w0 * st0[0] + w1 * st1[0] + w2 * st2[0], w0 * st0[1] + w1 * st1[1] + w2 * st2[1], shade);
+          }
+        }
+      }
+    }
+
     for (const part of rig.boxes) {
+      if (part.facets) { drawFacets(part); continue; }
       const [x0, x1, y0, y1, z0, z1] = part.box;
       const size = [x1 - x0, y1 - y0, z1 - z0];
       for (const faceName in part.faces) {

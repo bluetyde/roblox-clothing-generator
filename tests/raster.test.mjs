@@ -30,6 +30,13 @@ const toScreen = (S, yaw, [x, y, z]) => [SIZE / 2 + (x * Math.cos(yaw) + z * Mat
 // Direction toward the viewer for axis-aligned yaws.
 const toViewer = yaw => [-Math.round(Math.sin(yaw)), 0, Math.round(Math.cos(yaw))];
 const NORMAL = { front: [0, 0, 1], back: [0, 0, -1], right: [-1, 0, 0], left: [1, 0, 0] };
+// Is template point (x, y) inside the front projection of a bevelled piece's triangles?
+const inFacets = (facets, x, y) => facets.some(({ p: [a, b, c] }) => {
+  const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  if (Math.abs(area) < 1e-9) return false;
+  const w0 = ((b[0] - x) * (c[1] - y) - (b[1] - y) * (c[0] - x)) / area, w1 = ((c[0] - x) * (a[1] - y) - (c[1] - y) * (a[0] - x)) / area;
+  return w0 >= -1e-6 && w1 >= -1e-6 && 1 - w0 - w1 >= -1e-6;
+});
 
 for (const rig of [rigs.r6, rigs.r15]) {
   test(`${rig.name}: a one-colour sheet covers exactly the projected outline from the front`, () => {
@@ -38,8 +45,8 @@ for (const rig of [rigs.r6, rigs.r15]) {
       scale: 1, lighting: false, shadow: false });
     let mismatches = 0;
     for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-      const want = rig.boxes.some(({ box: [x0, x1, y0, y1] }) =>
-        x + 0.5 >= 256 + x0 && x + 0.5 < 256 + x1 && y + 0.5 >= 256 - (y1 - 166) && y + 0.5 < 256 - (y0 - 166));
+      const want = rig.boxes.some(({ box: [x0, x1, y0, y1], facets }) => facets ? inFacets(facets, x + 0.5 - 256, 166 + 256 - (y + 0.5))
+        : x + 0.5 >= 256 + x0 && x + 0.5 < 256 + x1 && y + 0.5 >= 256 - (y1 - 166) && y + 0.5 < 256 - (y0 - 166));
       if ((f.data[(y * SIZE + x) * 4 + 3] > 0) !== want) mismatches++;
     }
     assert.equal(mismatches, 0);
@@ -83,13 +90,38 @@ test("r15: UpperArm shows the top of the arm-front rectangle and the Hand the bo
   const shirt = sheet((x, y) => (x >= rx && x < rx + rw && y >= ry && y < ry + rh ? [y - ry, 0, 0, 255] : [0, 0, 0, 255]));
   const S = 2;
   const f = raster.render({ rig: rigs.r15, sheets: { shirt }, skin: "#c9a27e", width: SIZE, height: SIZE, scale: S, lighting: false, shadow: false });
-  // The middle of each piece shows the middle row of its own slice of the arm-front rectangle.
+  // The middle of each piece shows the middle row of its own slice of the arm-front rectangle (to 2 rows: the
+  // sloped ends of the bevelled pieces hold their rows tighter than the flat part does).
   for (const name of ["RightUpperArm", "RightLowerArm", "RightHand"]) {
     const { box: [x0, x1, y0, y1, , z1], faces } = rigs.r15.boxes.find(b => b.name === name);
     const [sx, sy] = toScreen(S, 0, [(x0 + x1) / 2, (y0 + y1) / 2, z1]).map(Math.floor);
     const want = faces.front.rect[1] + faces.front.rect[3] / 2 - ry, got = px(f, sx, sy)[0];
-    assert.ok(Math.abs(got - want) <= 1, `${name}: row ${got}, want ${want}`);
+    assert.ok(Math.abs(got - want) <= 2, `${name}: row ${got}, want ${want}`);
   }
+});
+
+test("r15: a bevel strip shows the outer two columns of the two faces it joins, as Studio's arm mesh maps them", () => {
+  // Studio (EditableMesh texture coordinates of the default UpperArm): each face's template columns run over its flat
+  // part and half of each bevel strip next to it; a half strip holds about 2 of the face's 64 columns.
+  const front = RECTS.rarm.front, right = RECTS.rarm.right;
+  const shirt = sheet((x, y) => {
+    for (const [r, g] of [[front, 0], [right, 200]]) if (x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) return [x - r[0], g, 10, 255];
+    return [0, 0, 0, 255];
+  });
+  const arm = rigs.r15.boxes.find(b => b.name === "RightUpperArm"), [x0, , y0, y1, , z1] = arm.box, d = arm.bevel.edge * 64;
+  const S = 3, size = 1024, yMid = (y0 + y1) / 2, at = (f, x, y) => Array.from(f.data.slice((y * size + x) * 4, (y * size + x) * 4 + 3));
+  // Straight on: the front's flat part starts at column 2.
+  const f0 = raster.render({ rig: rigs.r15, sheets: { shirt }, skin: "#c9a27e", width: size, height: size, scale: S, lighting: false, shadow: false });
+  const sy0 = Math.floor(size / 2 - (yMid - 166) * S);
+  assert.deepEqual(at(f0, Math.floor(size / 2 + (x0 + d + 0.5) * S), sy0), [2, 0, 10]);
+  // From 45 degrees the strip between the front and the outer (right) face faces the camera: its front half shows
+  // the front's first columns, its other half the right face's last columns.
+  const yaw = Math.PI / 4, c = Math.cos(yaw), sn = Math.sin(yaw);
+  const f1 = raster.render({ rig: rigs.r15, sheets: { shirt }, skin: "#c9a27e", yaw, width: size, height: size, scale: S, lighting: false, shadow: false });
+  const mid = size / 2 + ((x0 + d / 2) * c + (z1 - d / 2) * sn) * S, quarter = (d * Math.SQRT2 * S) / 4;
+  const onFront = at(f1, Math.floor(mid + quarter), sy0), onRight = at(f1, Math.floor(mid - quarter), sy0);
+  assert.ok(onFront[1] === 0 && onFront[0] <= 1, `front half shows ${onFront}`);
+  assert.ok(onRight[1] === 200 && onRight[0] >= 62, `right half shows ${onRight}`);
 });
 
 test("36 frames of 512x512 render in under 2 s", () => {

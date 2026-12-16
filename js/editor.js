@@ -67,6 +67,29 @@
     const rot = (a, b, c) => { const x1 = a * cy + c * sy, z1 = -a * sy + c * cy; return [x1, b * cp - z1 * sp, b * sp + z1 * cp]; };
     let best = null, bestZ = -Infinity;
     for (const part of rig.boxes) {
+      if (part.facets) {
+        // A bevelled piece: the nearest of its triangles under the pointer, by the same test raster.js draws with.
+        const [x0, x1, y0, y1, z0, z1] = part.box, mc = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
+        for (const fc of part.facets) {
+          const [p0, p1, p2] = fc.p, e1 = [0, 1, 2].map(i => p1[i] - p0[i]), e2 = [0, 1, 2].map(i => p2[i] - p0[i]);
+          let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+          const g = [0, 1, 2].map(i => (p0[i] + p1[i] + p2[i]) / 3 - mc[i]);
+          if (n[0] * g[0] + n[1] * g[1] + n[2] * g[2] < 0) n = n.map(v => -v);
+          if (rot(n[0], n[1], n[2])[2] <= 0.002) continue;
+          const q = fc.p.map(p => { const r = rot(p[0], p[1] - fit.centreY, p[2]); return [ox + S * r[0], oy - S * r[1], r[2]]; });
+          const area = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
+          if (Math.abs(area) < 1e-9) continue;
+          const w0 = ((q[1][0] - x) * (q[2][1] - y) - (q[1][1] - y) * (q[2][0] - x)) / area;
+          const w1 = ((q[2][0] - x) * (q[0][1] - y) - (q[2][1] - y) * (q[0][0] - x)) / area, w2 = 1 - w0 - w1;
+          if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+          const z = w0 * q[0][2] + w1 * q[1][2] + w2 * q[2][2];
+          if (z <= bestZ) continue;
+          bestZ = z;
+          const face = part.faces[fc.face], rect = face && face.rect, s = w0 * fc.st[0][0] + w1 * fc.st[1][0] + w2 * fc.st[2][0], t = w0 * fc.st[0][1] + w1 * fc.st[1][1] + w2 * fc.st[2][1];
+          best = { box: part.name, face: fc.face, sheets: face ? face.sheets : [], sx: rect ? rect[0] + s * rect[2] : null, sy: rect ? rect[1] + t * rect[3] : null };
+        }
+        continue;
+      }
       const [x0, x1, y0, y1, z0, z1] = part.box, size = [x1 - x0, y1 - y0, z1 - z0];
       for (const name in part.faces) {
         const face = part.faces[name], b = basis(part.box, name), n = rot(b.n[0], b.n[1], b.n[2]);
