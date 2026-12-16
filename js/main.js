@@ -60,6 +60,30 @@
     },
   });
 
+  // Details and shading (details.js): the panel adds a layer to the garment on show, like the Add buttons.
+  const detailsPanel = RCG.details ? RCG.details.panel($("details-panel"), {
+    addLayer(layer) {
+      const added = P.addLayer(project, view.garment, layer);
+      edit.state.selected = added.id;
+      renderWardrobe();
+      commit();
+      return added;
+    },
+    sheet: () => view.garment,
+  }) : null;
+
+  // Export checks (checks.js), run a moment after the sheets stop changing.
+  let checksTimer = 0;
+  function refreshChecks() {
+    clearTimeout(checksTimer);
+    checksTimer = setTimeout(() => {
+      if (!RCG.checks || !sheets) return;
+      const box = $("checks");
+      box.replaceChildren();
+      RCG.checks.panel(box, RCG.checks.run(project, sheets, pictures()));
+    }, 300);
+  }
+
   let saveTimer = 0, savedNote = false;
   function autosave() {
     clearTimeout(saveTimer);
@@ -154,6 +178,7 @@
     sheets = composer.render(project, pictures(), hooks);
     for (const garment of O.GARMENTS) composite[garment].getContext("2d").putImageData(new ImageData(sheets[garment], W, H), 0, 0);
     drawView();
+    refreshChecks();
   }
 
   const sheetsForRaster = () => ({ shirt: { width: W, height: H, data: sheets.shirt }, pants: { width: W, height: H, data: sheets.pants } });
@@ -467,6 +492,7 @@
   all("[data-garment]").forEach(b => b.addEventListener("click", () => {
     view.garment = b.dataset.garment;
     renderWardrobe();
+    detailsPanel?.refresh();
     update();
   }));
   all("[data-view]").forEach(b => b.addEventListener("click", () => {

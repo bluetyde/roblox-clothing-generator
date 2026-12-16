@@ -9,10 +9,12 @@
 <!-- Plain scripts, not modules, so the page also works when opened straight from disk. -->
 <script src="js/template.js" defer></script>
 <script src="js/fabric.js" defer></script>
+<script src="js/details.js" defer></script>
 <script src="js/items.js" defer></script>
 <script src="js/outfit.js" defer></script>
 <script src="js/project.js" defer></script>
 <script src="js/compose.js" defer></script>
+<script src="js/checks.js" defer></script>
 <script src="js/editor.js" defer></script>
 <script src="js/history.js" defer></script>
 <script src="js/preview.js" defer></script>
@@ -106,6 +108,14 @@
         <ol id="layer-list" class="layer-list"></ol>
         <div id="inspector" class="inspector"></div>
       </div>
+    </details>
+    <details class="section">
+      <summary><h2>Details and shading</h2><span>collars, cuffs, seams, pockets, zips, buttons, folds</span></summary>
+      <div class="body" id="details-panel"></div>
+    </details>
+    <details class="section" open>
+      <summary><h2>Export checks</h2><span>what Roblox will show</span></summary>
+      <div class="body" id="checks"></div>
     </details>
     <details class="section">
       <summary><h2>Uploading to Roblox</h2></summary>

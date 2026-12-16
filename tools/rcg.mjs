@@ -8,7 +8,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { join, resolve } from "node:path";
 import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "items", "outfit", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
 const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template } = RCG;
@@ -51,16 +51,14 @@ function load(file) {
   }
 }
 
-// Say what the headless renderer cannot draw. Garments painted with a canvas (text, number, emblem) and
-// layer kinds that are reserved for later are left out.
+// Say what the headless renderer cannot draw: garments painted with a canvas (text, number, emblem).
+// Every layer kind is drawn in Node.
 function warnings(project) {
   const out = [];
   for (const sheet of P.SHEETS) project.sheets[sheet].forEach(layer => {
-    if (layer.hidden) return;
-    if (layer.kind === "garment") {
-      const item = O.byId.get(layer.item);
-      if (item?.draw) out.push(`layer ${layer.id} (${layer.item}, ${sheet}) is drawn with a canvas and is skipped in Node`);
-    } else if (layer.kind !== "image") out.push(`layer ${layer.id} (kind "${layer.kind}", ${sheet}) is not drawn yet and is skipped`);
+    if (layer.hidden || layer.kind !== "garment") return;
+    const item = O.byId.get(layer.item);
+    if (item?.draw) out.push(`layer ${layer.id} (${layer.item}, ${sheet}) is drawn with a canvas and is skipped in Node`);
   });
   return out;
 }
@@ -96,9 +94,10 @@ function list() {
       params[o.key] = o.choices ? { type: "choice", choices: o.choices, default: o.value, label: o.label } : { type: "text", maxLength: 16, default: o.value, label: o.label };
     return { id: item.id, name: item.name, sheet: item.garment, section: item.section, params, drawnInNode: !item.draw };
   });
-  const kinds = P.KINDS.map(k => ({ kind: k, drawn: k === "garment" || k === "image" }));
+  const kinds = P.KINDS.map(k => ({ kind: k, drawn: true }));
+  const details = RCG.details.catalog.map(({ id, kind, name, sheets, params }) => ({ id, kind, name, sheets, params }));
   const anchors = { shirt: P.anchorsOf("shirt"), pants: P.anchorsOf("pants") };
-  return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, anchors };
+  return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, details, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, fonts: P.FONTS, anchors };
 }
 
 function parseColor(text) {

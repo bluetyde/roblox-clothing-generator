@@ -19,7 +19,8 @@
     const sheetName = () => api.garment();
     const layers = () => api.project().sheets[sheetName()];
     const current = () => layers().find(l => l.id === state.selected) || null;
-    const nameOf = l => l.name || (l.kind === "garment" ? O.byId.get(l.item)?.name : null) || KIND_NAMES[l.kind] || l.kind;
+    const nameOf = l => l.name || (l.kind === "garment" ? O.byId.get(l.item)?.name : null)
+      || (l.kind === "detail" ? RCG.details?.byId.get(l.detail)?.name : null) || KIND_NAMES[l.kind] || l.kind;
     const placeable = l => l && (l.kind === "image" || l.kind === "text");
 
     // ---- The layers list ---------------------------------------------------------------------------------
@@ -149,6 +150,20 @@
         slider("From top %", "band0", 0, 99, () => Math.round(band()[0] * 100), v => { layer.band = [Math.min(v / 100, band()[1] - 0.01), band()[1]]; if (layer.band[0] <= 0 && layer.band[1] >= 1) delete layer.band; });
         slider("To %", "band1", 1, 100, () => Math.round(band()[1] * 100), v => { layer.band = [band()[0], Math.max(v / 100, band()[0] + 0.01)]; if (layer.band[0] <= 0 && layer.band[1] >= 1) delete layer.band; });
         check("Also on the other side", () => layer.sym, v => { layer.sym = v; });
+      }
+      if ((layer.kind === "detail" || layer.kind === "shade") && RCG.details) {
+        // One control per catalog param (js/details.js); values live in layer.params.
+        const entry = RCG.details.byId.get(layer.kind === "shade" ? "shade" : layer.detail);
+        if (!layer.params) layer.params = {};
+        for (const p of entry ? entry.params : []) {
+          const get = () => layer.params[p.key] ?? p.default, put = v => { layer.params[p.key] = v; };
+          if (p.type === "color") {
+            const input = row(p.label, el("input", { type: "color", value: get() }));
+            input.addEventListener("input", () => { put(input.value); api.commit(group(p.key)); });
+          } else if (p.type === "number" || p.type === "int") slider(p.label, p.key, p.min, p.max, get, put, p.step || 1);
+          else if (p.type === "choice") select2(p.label, p.choices.map(c => [c, c]), get(), put);
+          else if (p.type === "boolean") check(p.label, get, put);
+        }
       }
       if (layer.kind === "paint") {
         form.append(el("span", { textContent: "Strokes" }), el("span", { textContent: `${layer.strokes.length}` }));

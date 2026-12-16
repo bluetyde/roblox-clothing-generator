@@ -84,3 +84,19 @@ test("validate names the field that is wrong", () => {
   details.validate({ kind: "detail", detail: "zip", params: { length: 0.5 } }, "d", bad);
   assert.deepEqual(errors.map(e => e.path), ["a.params.style", "a.params.color", "a.params.flair", "b.detail", "c.params.strength"]);
 });
+
+test("compose draws detail layers through details.js, clipped to the cloth under them", () => {
+  const pixel = (sheet, x, y) => [...sheet.subarray((y * W + x) * 4, (y * W + x) * 4 + 4)];
+  const [ax, ay] = RECTS.rarm.front, cuffRow = ay + 114, upperRow = ay + 40, col = ax + 32;
+  const bare = P.blank();
+  P.addLayer(bare, "shirt", { kind: "detail", detail: "cuffs", params: {} });
+  assert.deepEqual(P.validate(bare), []);
+  assert.ok(compose.render(bare).shirt.every(v => v === 0), "no cloth under the cuffs: nothing drawn");
+  const sleeve = P.blank();
+  P.addLayer(sleeve, "shirt", { kind: "garment", item: "longsleeve", params: {} });
+  const plain = compose.render(sleeve).shirt.slice();
+  P.addLayer(sleeve, "shirt", { kind: "detail", detail: "cuffs", params: { color: "#ff0000" } });   // the tee has its own #262a31 cuff
+  const cuffed = compose.render(sleeve).shirt;
+  assert.notDeepEqual(pixel(cuffed, col, cuffRow), pixel(plain, col, cuffRow), "the cuff row changes");
+  assert.deepEqual(pixel(cuffed, col, upperRow), pixel(plain, col, upperRow), "the upper arm does not");
+});

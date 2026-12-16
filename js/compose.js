@@ -378,7 +378,8 @@
     const cache = new Map();   // "sheet/layer id" -> { key, data }: a layer's painted result, kept until it changes
 
     // One layer on its own, painted for `geom`; null when it paints nothing (or isn't drawn yet).
-    function paintLayer(layer, sheet, geom, project, images, hooks, used) {
+    // `under` is the sheet composed so far; detail and shade layers clip to the cloth in it.
+    function paintLayer(layer, sheet, geom, project, images, hooks, used, under = null) {
       let key, make;
       if (layer.kind === "garment") {
         const item = O.byId.get(layer.item);
@@ -410,6 +411,10 @@
         const { id, hidden, opacity, blend, name, locked, ...shape } = layer;
         key = JSON.stringify([shape, geom.scale]);
         make = () => paintStrokes(layer, geom);
+      } else if (layer.kind === "detail" || layer.kind === "shade") {
+        if (!RCG.details || sheet === "tshirt") return null;
+        key = RCG.details.key(layer, sheet, project, under) + geom.scale;
+        make = () => RCG.details.draw(layer, sheet, geom, project, under);
       } else return null;
       const slot = `${sheet}/${layer.id}`;
       used.add(slot);
@@ -422,7 +427,7 @@
       const out = new Uint8ClampedArray(geom.width * geom.height * 4);
       for (const layer of layers) {
         if (layer.hidden || !keep(layer)) continue;
-        const data = paintLayer(layer, sheet, geom, project, images, hooks, used);
+        const data = paintLayer(layer, sheet, geom, project, images, hooks, used, out);
         if (data) over(out, data, layer.opacity ?? 1, layer.blend);
       }
       return out;

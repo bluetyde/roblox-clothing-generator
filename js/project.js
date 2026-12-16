@@ -9,7 +9,7 @@
   const FORMAT = "roblox-clothing-creator", VERSION = 1;
   const SHEETS = ["shirt", "pants", "tshirt"];
   const RIGS = ["r6", "r15"];
-  // `garment`, `image`, `fill`, `text` and `paint` are drawn today. `detail` and `shade` are reserved: they validate, and compose skips them.
+  // Every kind is drawn by compose; `detail` and `shade` come from js/details.js (checked by it too, when loaded).
   const KINDS = ["garment", "image", "fill", "detail", "text", "paint", "shade"];
   const FONTS = ["pixel", "bold", "wide"];
   const TOOLS = ["brush", "eraser", "line", "fill"];
@@ -178,6 +178,7 @@
         if (layer.sym !== undefined && typeof layer.sym !== "boolean") bad(`${at}.sym`, "must be true or false");
         if (layer.kind === "garment") checkGarment(layer, sheet, at, bad);
         if (layer.kind === "image") checkImage(layer, sheet, at, bad, images);
+        if ((layer.kind === "detail" || layer.kind === "shade") && RCG.details) RCG.details.validate(layer, at, bad);
         if (layer.kind === "text") checkText(layer, sheet, at, bad);
         if (layer.kind === "fill") checkFill(layer, sheet, at, bad);
         if (layer.kind === "paint") checkPaint(layer, sheet, at, bad);
