@@ -236,3 +236,45 @@ test("PNG decode: packed 4-bit palette with tRNS, and 1-bit grey with the Sub fi
   const grey = png.decode(make(10, 1, 1, 0, [[1, 0xb0, 0x10]]), { inflate: zlib.inflateSync });
   assert.deepEqual(Array.from({ length: 10 }, (_, x) => px(grey, x, 0)[0]), [255, 0, 255, 255, 0, 0, 0, 0, 255, 255]);
 });
+
+test("PNG decode: interlaced (Adam7) gives the same pixels as the plain file", () => {
+  const chunk = (type, body) => {
+    const out = Buffer.alloc(12 + body.length), td = Buffer.concat([Buffer.from(type, "latin1"), Buffer.from(body)]);
+    out.writeUInt32BE(body.length, 0); td.copy(out, 4); out.writeUInt32BE(zlib.crc32(td) >>> 0, 8 + body.length);
+    return out;
+  };
+  // Pass table from the PNG specification: first x, first y, x step, y step.
+  const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+  // Interlaced file. rowOf(px list) gives one pass row's bytes before filtering; each pass row uses Sub (even rows)
+  // or Up from the row above in the same pass (odd rows), so a decoder that mixes up passes or rows fails.
+  const interlaced = (w, h, depth, colour, rowOf, bpp, extra = []) => {
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = depth; ihdr[9] = colour; ihdr[12] = 1;
+    const out = [];
+    for (const [x0, y0, dx, dy] of passes) {
+      const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
+      if (pw <= 0 || ph <= 0) continue;
+      let prev = null;
+      for (let y = 0; y < ph; y++) {
+        const cur = rowOf(Array.from({ length: pw }, (_, x) => [x0 + x * dx, y0 + y * dy])), type = y % 2 ? 2 : 1;
+        out.push(type, ...cur.map((v, i) => (v - (type === 1 ? (i >= bpp ? cur[i - bpp] : 0) : prev[i])) & 255));
+        prev = cur;
+      }
+    }
+    return new Uint8Array(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), ...extra,
+      chunk("IDAT", zlib.deflateSync(Buffer.from(out))), chunk("IEND", [])]));
+  };
+  // 8-bit RGBA, 11x7: every pass has a part row or column.
+  const w = 11, h = 7, rgba = noise(w, h);
+  const file = interlaced(w, h, 8, 6, pts => pts.flatMap(([x, y]) => [...rgba.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)]), 4);
+  const plain = png.decode(png.encode(rgba, w, h, { deflate: zlib.deflateSync }), { inflate: zlib.inflateSync });
+  const got = png.decode(file, { inflate: zlib.inflateSync });
+  assert.equal(got.width, w); assert.equal(got.height, h);
+  assert.deepEqual(got.data, plain.data);
+  assert.deepEqual(got.data, rgba);
+  // 4-bit palette, 5x3: pass rows of odd width end in a half-used byte.
+  const index = (x, y) => (x + 2 * y) % 4, colours = [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255]];
+  const pack = pts => { const b = new Array(Math.ceil(pts.length / 2)).fill(0); pts.forEach(([x, y], i) => { b[i >> 1] |= index(x, y) << (i % 2 ? 0 : 4); }); return b; };
+  const pal = png.decode(interlaced(5, 3, 4, 3, pack, 1, [chunk("PLTE", colours.flat())]), { inflate: zlib.inflateSync });
+  for (let y = 0; y < 3; y++) for (let x = 0; x < 5; x++)
+    assert.deepEqual([...pal.data.subarray((y * 5 + x) * 4, (y * 5 + x) * 4 + 4)], [...colours[index(x, y)], 255], `pixel ${x},${y}`);
+});

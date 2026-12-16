@@ -1,5 +1,6 @@
-// PNG writer and reader (8-bit, non-interlaced). Deflate and inflate are passed in (Node: zlib), so this file
-// needs no DOM and no Node modules; without a deflate function the writer stores uncompressed blocks.
+// PNG writer (8-bit RGBA, non-interlaced) and reader (8-bit, or 1/2/4-bit grey and palette; plain or interlaced).
+// Deflate and inflate are passed in (Node: zlib), so this file needs no DOM and no Node modules; without a deflate
+// function the writer stores uncompressed blocks.
 (function (RCG) {
   "use strict";
 
@@ -87,12 +88,45 @@
     return out;
   }
 
+  // Adam7 interlacing stores the picture as seven small pictures (passes): [first x, first y, x step, y step].
+  const ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+
+  /** Undo the row filters of a w x h picture (the whole image, or one pass) whose rows start at raw[at].
+   *  Returns its samples, one byte each (packed 1/2/4-bit pixels spread to one byte per pixel), and the bytes read. */
+  function unfilter(raw, at, w, h, channels, depth) {
+    if (!w || !h) return { rows: new Uint8Array(0), used: 0 };   // an empty pass has no bytes at all
+    const packed = depth < 8, bpp = packed ? 1 : channels, line = Math.ceil((w * channels * depth) / 8);
+    if (raw.length < at + (line + 1) * h) throw new Error("png: image data too short");
+    const lines = new Uint8Array(line * h);
+    for (let y = 0; y < h; y++) {
+      const type = raw[at + y * (line + 1)];
+      if (type > 4) throw new Error(`png: bad filter type ${type}`);
+      for (let i = 0; i < line; i++) {
+        const x = raw[at + y * (line + 1) + 1 + i], o = y * line + i;
+        const left = i >= bpp ? lines[o - bpp] : 0, above = y ? lines[o - line] : 0, corner = y && i >= bpp ? lines[o - line - bpp] : 0;
+        const p = type === 1 ? left : type === 2 ? above : type === 3 ? (left + above) >> 1 : type === 4 ? paeth(left, above, corner) : 0;
+        lines[o] = (x + p) & 255;
+      }
+    }
+    // Packed rows are spread to one byte per pixel (the raw sample value), so the caller sees 8-bit samples.
+    let rows = lines;
+    if (packed) {
+      rows = new Uint8Array(w * h);
+      const mask = (1 << depth) - 1;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const bit = x * depth;
+        rows[y * w + x] = (lines[y * line + (bit >> 3)] >> (8 - depth - (bit & 7))) & mask;
+      }
+    }
+    return { rows, used: (line + 1) * h };
+  }
+
   /** PNG bytes -> { width, height, data: RGBA }. inflate: zlib stream -> bytes (Node: zlib.inflateSync). */
   function decode(bytes, { inflate } = {}) {
     if (typeof inflate !== "function") throw new Error("png: decode needs an inflate function");
     if (SIGNATURE.some((v, i) => bytes[i] !== v)) throw new Error("png: not a PNG file");
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    let width = 0, height = 0, depth = 0, colour = -1, palette = null, trns = null;
+    let width = 0, height = 0, depth = 0, colour = -1, interlaced = false, palette = null, trns = null;
     const idat = [];
     for (let at = 8; at + 8 <= bytes.length;) {
       const size = view.getUint32(at), type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
@@ -101,7 +135,8 @@
       if (type === "IHDR") {
         width = view.getUint32(at + 8); height = view.getUint32(at + 12);
         depth = body[8]; colour = body[9];
-        if (body[12] !== 0) throw new Error("png: interlaced images are not supported");
+        if (body[12] > 1) throw new Error(`png: interlace method ${body[12]} is not supported`);
+        interlaced = body[12] === 1;
       } else if (type === "PLTE") palette = body;
       else if (type === "tRNS") trns = body;
       else if (type === "IDAT") idat.push(body);
@@ -117,28 +152,21 @@
     const joined = new Uint8Array(idat.reduce((s, p) => s + p.length, 0));
     let off = 0;
     for (const p of idat) { joined.set(p, off); off += p.length; }
-    const bpp = packed ? 1 : channels, line = Math.ceil((width * channels * depth) / 8);
-    const raw = inflate(joined);
-    if (raw.length < (line + 1) * height) throw new Error("png: image data too short");
-    const lines = new Uint8Array(line * height);
-    for (let y = 0; y < height; y++) {
-      const type = raw[y * (line + 1)];
-      if (type > 4) throw new Error(`png: bad filter type ${type}`);
-      for (let i = 0; i < line; i++) {
-        const x = raw[y * (line + 1) + 1 + i], o = y * line + i;
-        const left = i >= bpp ? lines[o - bpp] : 0, above = y ? lines[o - line] : 0, corner = y && i >= bpp ? lines[o - line - bpp] : 0;
-        const p = type === 1 ? left : type === 2 ? above : type === 3 ? (left + above) >> 1 : type === 4 ? paeth(left, above, corner) : 0;
-        lines[o] = (x + p) & 255;
-      }
-    }
-    // Packed rows are spread to one byte per pixel (the raw sample value), so the code below sees 8-bit samples.
-    let rows = lines;
-    if (packed) {
-      rows = new Uint8Array(width * height);
-      const mask = (1 << depth) - 1;
-      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-        const bit = x * depth;
-        rows[y * width + x] = (lines[y * line + (bit >> 3)] >> (8 - depth - (bit & 7))) & mask;
+    const raw = inflate(joined), spp = packed ? 1 : channels;   // spp: sample bytes per pixel after unfilter
+    let rows;
+    if (!interlaced) rows = unfilter(raw, 0, width, height, channels, depth).rows;
+    else {
+      // Each pass is filtered as a picture of its own; put its pixels back in their places.
+      rows = new Uint8Array(width * height * spp);
+      let at = 0;
+      for (const [x0, y0, dx, dy] of ADAM7) {
+        const w = Math.max(0, Math.ceil((width - x0) / dx)), h = Math.max(0, Math.ceil((height - y0) / dy));
+        const pass = unfilter(raw, at, w, h, channels, depth);
+        at += pass.used;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const s = (y * w + x) * spp, d = ((y0 + y * dy) * width + x0 + x * dx) * spp;
+          for (let k = 0; k < spp; k++) rows[d + k] = pass.rows[s + k];
+        }
       }
     }
     const greyScale = packed ? 255 / ((1 << depth) - 1) : 1;
