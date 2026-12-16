@@ -270,7 +270,7 @@
           sl("Keep greys", "keepGrey", 0, 100, e.mode === "tint" ? 0.06 : 0);
           const only = sub("  Only some colours", el("input", { type: "checkbox", checked: !!e.select }));
           only.addEventListener("change", () => {
-            if (only.checked) e.select = { color: "#c8a064", hue: 30, minSat: 0.15 }; else delete e.select;
+            if (only.checked) e.select = { color: "#c8a064", chroma: 10 }; else delete e.select;
             api.commit(); renderInspector();
           });
           if (e.select) {
@@ -280,10 +280,16 @@
             picked.addEventListener("click", () => { state.pickFor = { layer: layer.id, step: j }; api.say("Click the picture on the flat template to take a colour."); renderInspector(); });
             if (locked) picked.disabled = true;
             form.append(el("span"), picked);
-            const range = sub("  Hue range", el("input", { type: "range", min: 0, max: 180, step: 1, value: e.select.hue ?? 30 }));
-            range.addEventListener("input", () => { e.select.hue = +range.value; api.commit(g("selh")); });
-            const sat = sub("  Least colourful %", el("input", { type: "range", min: 0, max: 100, step: 1, value: pct(e.select.minSat ?? 0.15) }));
-            sat.addEventListener("input", () => { e.select.minSat = +sat.value / 100; api.commit(g("sels")); });
+            if (e.select.chroma !== undefined) {
+              // Closeness in colour, lightness aside: keeps a cloth's light and dark shades, leaves other colours alone.
+              const close = sub("  Closeness", el("input", { type: "range", min: 1, max: 60, step: 1, value: e.select.chroma }));
+              close.addEventListener("input", () => { e.select.chroma = +close.value; api.commit(g("selk")); });
+            } else {
+              const range = sub("  Hue range", el("input", { type: "range", min: 0, max: 180, step: 1, value: e.select.hue ?? 30 }));
+              range.addEventListener("input", () => { e.select.hue = +range.value; api.commit(g("selh")); });
+              const sat = sub("  Least colourful %", el("input", { type: "range", min: 0, max: 100, step: 1, value: pct(e.select.minSat ?? 0.15) }));
+              sat.addEventListener("input", () => { e.select.minSat = +sat.value / 100; api.commit(g("sels")); });
+            }
           }
           const remove = el("button", { type: "button", textContent: "Remove step", disabled: locked });
           remove.addEventListener("click", () => { steps.splice(j, 1); if (!steps.length) delete layer.recolour; api.commit(); renderInspector(); });

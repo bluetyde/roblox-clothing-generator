@@ -80,3 +80,14 @@ test("validate names the field; check warns when a select matches nothing", () =
   assert.equal(run(row([[153, 102, 51, 255]])).length, 1);
   assert.equal(run(row([[40, 80, 200, 255]])).length, 0);
 });
+
+test("select by closeness in colour: every shade of the cloth changes, a leather strap of the same hue does not", () => {
+  // Khaki cloth in three shades, then a rich brown leather pixel of nearly the same hue.
+  const px = [[152, 136, 120], [110, 98, 86], [200, 186, 170], [90, 58, 36]];
+  const image = { width: 4, height: 1, data: new Uint8ClampedArray(px.flatMap(c => [...c, 255])) };
+  const out = RCG.recolour.apply(image, [{ mode: "tint", to: "#5b6236", select: { color: "#988878", chroma: 8 } }]).data;
+  for (let i = 0; i < 3; i++) assert.ok(out[i * 4 + 1] > out[i * 4 + 2] + 10, `cloth shade ${i} turned olive`);
+  assert.deepEqual([...out.subarray(12, 15)], [90, 58, 36]);   // the leather stays as it was
+  const bad = []; RCG.recolour.validate({ sheets: { shirt: [{ id: "a", kind: "image", recolour: [{ mode: "shift", select: { color: "#988878", chroma: 0 } }] }], pants: [], tshirt: [] } }, (p, m) => bad.push(p));
+  assert.ok(bad.some(p => /select\.chroma/.test(p)));
+});

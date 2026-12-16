@@ -2,11 +2,14 @@
 //
 // An image layer may have `recolour: [entry, ...]`, applied in order, before key fills, the code sheet and the base:
 //
-//   entry = { mode: "shift" | "tint", select?: { color, hue, minSat }, hue, saturation, lightness, to,
+//   entry = { mode: "shift" | "tint", select?: { color, chroma } or { color, hue, minSat }, hue, saturation, lightness, to,
 //             keepDark, keepGrey }
 //
-// select (optional): only pixels whose hue is within `hue` degrees (0..180, default 30) of `color`'s hue and whose
-//   saturation is at least `minSat` (0..1, default 0.15) change. Without it every pixel is a candidate.
+// select (optional): which pixels change. With `chroma` (1..100): pixels whose colour, lightness aside, is within that
+//   distance of `color` (CIELAB a*b* distance), so a greyish khaki cloth and a rich brown leather strap of the same
+//   hue are told apart, while every light and dark shade of the cloth is kept together. Without `chroma`: pixels whose
+//   hue is within `hue` degrees (0..180, default 30) of `color`'s hue and whose saturation is at least `minSat` (0..1,
+//   default 0.15). Without `select` every pixel is a candidate.
 // keepDark (default 0.12): pixels with lightness below this stay as they are, so outlines stay.
 // keepGrey (default 0 for shift, 0.06 for tint): pixels with saturation below this stay, so metal, white and black stay.
 // shift: hue moves by `hue` degrees (-180..180); saturation and lightness move by a fraction (-1..1) of the way to
@@ -47,6 +50,15 @@
     return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
   }
   const hueGap = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+  // RGB (0..255) -> CIELAB [a*, b*] (D65); lightness is left out on purpose.
+  const lin = v => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const labF = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  function abOf(r, g, b) {
+    const R = lin(r), G = lin(g), B = lin(b);
+    const fx = labF((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), fy = labF(0.2126 * R + 0.7152 * G + 0.0722 * B);
+    const fz = labF((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+    return [500 * (fx - fy), 200 * (fy - fz)];
+  }
 
   // An entry as the maths needs it, defaults filled in; null when it is not usable.
   function compile(e) {
@@ -54,14 +66,19 @@
     const tint = e.mode === "tint";
     if (tint && !isHex(e.to)) return null;
     const sel = e.select && typeof e.select === "object" && isHex(e.select.color)
-      ? { hue: toHsl(...rgbOf(e.select.color))[0], range: num(e.select.hue, 30, 0, 180), minSat: num(e.select.minSat, 0.15, 0, 1) } : null;
+      ? { hue: toHsl(...rgbOf(e.select.color))[0], range: num(e.select.hue, 30, 0, 180), minSat: num(e.select.minSat, 0.15, 0, 1),
+          chroma: isNum(e.select.chroma) ? clamp(e.select.chroma, 1, 100) : 0, ab: abOf(...rgbOf(e.select.color)) } : null;
     return {
       tint, sel, to: tint ? toHsl(...rgbOf(e.to)) : null,
       dh: num(e.hue, 0, -180, 180), ds: num(e.saturation, 0, -1, 1), dl: num(e.lightness, 0, -1, 1),
       keepDark: num(e.keepDark, 0.12, 0, 1), keepGrey: num(e.keepGrey, tint ? 0.06 : 0, 0, 1),
     };
   }
-  const inSelect = (c, h, s) => !c.sel || (s >= c.sel.minSat && hueGap(h, c.sel.hue) <= c.sel.range);
+  function inSelect(c, h, s, r, g, b) {
+    if (!c.sel) return true;
+    if (c.sel.chroma) { const [a, bb] = abOf(r, g, b); return Math.hypot(a - c.sel.ab[0], bb - c.sel.ab[1]) <= c.sel.chroma; }
+    return s >= c.sel.minSat && hueGap(h, c.sel.hue) <= c.sel.range;
+  }
 
   // Lightness remap for a tint: two straight pieces meeting at (median -> target).
   function lightMap(med, target, floor) {
@@ -92,7 +109,7 @@
     // The lightness of a pixel this entry may change, or -1.
     const candLight = memo(key => {
       const r = key >> 16, g = (key >> 8) & 255, b = key & 255, [h, s, l] = toHsl(r, g, b);
-      return l >= c.keepDark && s >= c.keepGrey && inSelect(c, h, s) && !(isCode && isCode(r, g, b)) ? l : -1;
+      return l >= c.keepDark && s >= c.keepGrey && inSelect(c, h, s, r, g, b) && !(isCode && isCode(r, g, b)) ? l : -1;
     });
     let map = null;
     if (c.tint) {
@@ -151,7 +168,7 @@
       if (!image.data[i + 3]) continue;
       const key = (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
       let ok = seen.get(key);
-      if (ok === undefined) { const [h, s] = toHsl(image.data[i], image.data[i + 1], image.data[i + 2]); seen.set(key, ok = inSelect(c, h, s)); }
+      if (ok === undefined) { const [h, s] = toHsl(image.data[i], image.data[i + 1], image.data[i + 2]); seen.set(key, ok = inSelect(c, h, s, image.data[i], image.data[i + 1], image.data[i + 2])); }
       if (ok) n++;
     }
     return n;
@@ -184,11 +201,12 @@
           else if (e.to !== undefined && !isHex(e.to)) bad(`${here}.to`, "must be a colour like #2d4a6b");
           if (e.select !== undefined) {
             const s = e.select;
-            if (!s || typeof s !== "object" || Array.isArray(s)) bad(`${here}.select`, "must be an object: { color, hue, minSat }");
+            if (!s || typeof s !== "object" || Array.isArray(s)) bad(`${here}.select`, "must be an object: { color, chroma } or { color, hue, minSat }");
             else {
               if (!isHex(s.color)) bad(`${here}.select.color`, "must be a colour like #2d4a6b");
               if (s.hue !== undefined && !(isNum(s.hue) && s.hue >= 0 && s.hue <= 180)) bad(`${here}.select.hue`, "must be a number from 0 to 180");
               if (s.minSat !== undefined && !(isNum(s.minSat) && s.minSat >= 0 && s.minSat <= 1)) bad(`${here}.select.minSat`, "must be a number from 0 to 1");
+              if (s.chroma !== undefined && !(isNum(s.chroma) && s.chroma >= 1 && s.chroma <= 100)) bad(`${here}.select.chroma`, "must be a number from 1 to 100");
             }
           }
         });

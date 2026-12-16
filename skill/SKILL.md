@@ -111,6 +111,8 @@ body's symmetry, not a flip of the sheet.
   shading and outlines. `shift`: hue by degrees (-180..180), saturation and lightness by a fraction (-1..1). `tint`: the
   pixels take the hue and saturation of `to` and the median lightness lands on `to`'s lightness. `select` limits a step to
   one hue range (`hue` degrees, default 30; `minSat`, default 0.15), for example the cloth but not a metal zip. `keepDark`
+  `select: { "color", "chroma": 1-100 }` instead picks by closeness in colour with lightness ignored (CIELAB a*b*),
+  which tells a greyish cloth from a rich leather strap of the same hue; the page uses it by default.
   (default 0.12) and `keepGrey` (default 0 shift, 0.06 tint) protect outlines and greys. Alpha and code colours are never
   changed. Example: `"recolour": [{ "mode": "tint", "to": "#5b6236", "select": { "color": "#4f6585", "hue": 40 } }]`.
   `check` warns when a `select` matches no pixel.
