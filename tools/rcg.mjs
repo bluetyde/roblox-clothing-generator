@@ -8,7 +8,7 @@ import { deflateSync, inflateSync, inflateRawSync, gunzipSync } from "node:zlib"
 import { join, resolve, basename } from "node:path";
 import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "stylecheck", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
 const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template, codes, pdn } = RCG;

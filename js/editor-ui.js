@@ -243,6 +243,8 @@
         const addTrim = el("button", { type: "button", textContent: "Add trim", disabled: locked, title: "Clear a band of a part's side faces, for example to shorten a sleeve" });
         addTrim.addEventListener("click", () => { (layer.trim ||= []).push({ part: parts[1] || parts[0], from: 0.7, to: 1 }); api.commit(); renderInspector(); });
         form.append(el("span"), el("div", { style: "display:flex;gap:8px" }, addLimb, addTrim));
+      }
+
       // Recolour (js/recolour.js): hue shift or tint of the picture's own colours, keeping its shading and outlines.
       // Steps are applied in order. "Pick" then a click on the template reads the colour from the picture there.
       function recolourControls() {

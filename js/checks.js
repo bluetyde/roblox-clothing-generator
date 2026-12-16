@@ -254,6 +254,7 @@
     if (project && project.sheets) partToolChecks(project, images, out);
     if (project && project.sheets) recolourChecks(project, images, out);
     if (project && project.rig === "r15" && project.sheets) cutRowChecks(project, images, out);
+    if (RCG.stylecheck) out.push(...RCG.stylecheck.notes(project, sheets, images));   // style mismatch and seam notes (js/stylecheck.js)
     return out;
   }
 
