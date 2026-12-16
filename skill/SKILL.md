@@ -101,6 +101,11 @@ body's symmetry, not a flip of the sheet.
   clear. `"trim": [{ "part": "larm", "from": 0.7, "to": 1, "faces": ["front"] }]` clears that band of the side faces
   (fractions of the height, 0 at the top; `faces` optional, default all four sides). `check` warns when these put art
   into rows that are hidden on R15.
+  An image layer may have `"keyFills": [{ "color": "#rrggbb", "fill": "#rrggbb", "tolerance": 0-255, "shade": true,
+  "texture": "img:<key>", "textureBlend", "textureOpacity" }]`: each flat key colour of the picture (a pixel within
+  tolerance, default the code sheet's or 0) becomes its own fill colour, keeps its alpha, and may have its own
+  fabric texture. `shade` scales the fill by the pixel's lightness against the key colour. Runs before the code sheet
+  and wins over it. Example: `{ "color": "#ff00ff", "fill": "#6b5b3e", "shade": true, "texture": "img:canvas" }`
   Any image, text or paint layer may have `"clip": true`: it then shows only over the cloth composed below it (its
   alpha times theirs), so a wear, dirt or pattern overlay stays off bare skin. Put the clipped layer above the garment.
 - **fill**: a colour or pattern on regions (a part such as `torso`, or a face such as `rarm.front`). `band` is

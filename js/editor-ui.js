@@ -177,6 +177,7 @@
       if (layer.kind === "image" && RCG.codes) codeControls();
       if (layer.kind === "image" && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) baseControls();
       if (layer.kind === "image" && RCG.parttools && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) partControls();
+      if (layer.kind === "image" && RCG.keyFills) keyFillControls();
       slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
       select2("Blend", P.BLENDS.map(b => [b, b]), layer.blend || "normal", v => { layer.blend = v; });
       // Clip: show only over the cloth below (for wear, dirt and pattern overlays), never on bare skin.
@@ -287,6 +288,51 @@
           api.commit(); renderInspector();
         });
         form.append(el("span"), el("div", { style: "display:flex;gap:8px" }, add, file));
+      }
+
+      // Key fills (js/keyfills.js): each flat key colour of the picture gets its own colour, shading and texture.
+      function keyFillControls() {
+        const image = api.pictures()[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+        if (!image) return;
+        const project = api.project(), fills = layer.keyFills || [], names = {};
+        for (const sh of P.SHEETS) for (const l of project.sheets[sh]) if (l.kind === "image" && l.name && !(l.src in names)) names[l.src] = l.name;
+        const keys = Object.keys(project.images || {}).filter(k => `img:${k}` !== layer.src);
+        const swatch = (color, size = 18) => el("span", { title: color, style: `display:inline-block;width:${size}px;height:${size}px;border:1px solid #888;border-radius:3px;vertical-align:middle;background:${color}` });
+        const drop = () => { if (!layer.keyFills.length) delete layer.keyFills; };
+        const wrap = el("div", { style: "grid-column:1 / -1" }, el("p", { className: "note", textContent: "Key fills: give a flat colour of the picture its own colour and fabric texture. They run before the colour codes and win over them." }));
+        fills.forEach(f => {
+          const fillPick = el("input", { type: "color", value: f.fill, style: "width:36px;height:24px;padding:0", ariaLabel: `Colour for ${f.color}`, disabled: locked });
+          const shade = el("input", { type: "checkbox", checked: f.shade === true, disabled: locked, title: "Scale the fill by the pixel's lightness, so shade steps of the key colour are kept" });
+          const tex = el("select", { ariaLabel: `Texture for ${f.color}`, disabled: locked }, el("option", { value: "", textContent: "No texture" }),
+            ...keys.map(k => el("option", { value: `img:${k}`, textContent: names[`img:${k}`] || k })));
+          if (f.texture && !keys.includes(f.texture.slice(4))) tex.append(el("option", { value: f.texture, textContent: `${f.texture} (missing)` }));
+          tex.value = f.texture || "";
+          const blend = el("select", { ariaLabel: `Texture blend for ${f.color}`, disabled: locked || !f.texture }, ...RCG.codes.TEXTURE_BLENDS.map(b => el("option", { value: b, textContent: b })));
+          blend.value = f.textureBlend || "multiply";
+          const opacity = el("input", { type: "range", min: 0, max: 100, step: 1, value: Math.round((f.textureOpacity ?? 1) * 100), ariaLabel: `Texture opacity for ${f.color}`, disabled: locked || !f.texture });
+          const remove = el("button", { type: "button", textContent: "Remove", disabled: locked });
+          fillPick.addEventListener("input", () => { f.fill = fillPick.value; api.commit(group(`kf${f.color}`)); });
+          shade.addEventListener("change", () => { if (shade.checked) f.shade = true; else delete f.shade; api.commit(); });
+          tex.addEventListener("change", () => {
+            if (tex.value) f.texture = tex.value; else { delete f.texture; delete f.textureBlend; delete f.textureOpacity; }
+            api.commit(); renderInspector();
+          });
+          blend.addEventListener("change", () => { if (blend.value === "multiply") delete f.textureBlend; else f.textureBlend = blend.value; api.commit(); });
+          opacity.addEventListener("input", () => { f.textureOpacity = +opacity.value / 100; api.commit(group(`kfo${f.color}`)); });
+          remove.addEventListener("click", () => { layer.keyFills.splice(layer.keyFills.indexOf(f), 1); drop(); api.commit(); renderInspector(); });
+          wrap.append(el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0" },
+            swatch(f.color), el("code", { textContent: f.color }), el("span", { textContent: "becomes" }), fillPick,
+            el("label", {}, shade, " shade"), tex, blend, opacity, remove));
+        });
+        const info = infoOf(image), todo = info.colors.filter(c => !fills.some(f => f.color.toLowerCase() === c.color)).slice(0, 12);
+        if (info.total > 64) wrap.append(el("p", { className: "note", textContent: `This picture has ${info.total.toLocaleString("en-US")} colours, so it probably has no flat key colours.` }));
+        for (const { color, count } of todo) {
+          const add = el("button", { type: "button", textContent: "Add fill", disabled: locked, title: `Give ${color} its own colour and texture` });
+          add.addEventListener("click", () => { (layer.keyFills ||= []).push({ color, fill: color }); api.commit(); renderInspector(); });
+          wrap.append(el("div", { style: "display:flex;gap:6px;align-items:center;margin:2px 0;font-size:12px" },
+            swatch(color), el("code", { textContent: color }), el("span", { textContent: `${count.toLocaleString("en-US")} px` }), add));
+        }
+        form.append(wrap);
       }
 
       // Colour codes (js/codes.js): which sheet this picture uses, and what each of its colours stands for.

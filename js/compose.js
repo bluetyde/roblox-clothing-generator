@@ -399,16 +399,19 @@
     const sheet = layer.codes && project.codeSheets?.[layer.codes];
     const base = RCG.codes && typeof layer.base === "string" && /^#[0-9a-f]{6}$/i.test(layer.base) && (layer.anchor || "sheet") === "sheet"
       && (sheetName === "shirt" || sheetName === "pants") && RCG.codes.baseFits(image) ? layer.base.toLowerCase() : "";
-    if ((!sheet || !RCG.codes) && !base) return { image, sig: "" };
+    const kf = RCG.keyFills && RCG.keyFills.prepare(layer, images, sheet?.tolerance, imageId);
+    if ((!sheet || !RCG.codes) && !base && !kf) return { image, sig: "" };
     const texKey = base && typeof layer.texture === "string" ? /^img:(.+)$/.exec(layer.texture)?.[1] : "", texImage = texKey && images?.[texKey];
     const texture = texImage && RCG.codes.TEXTURE_BLENDS ? { image: texImage, blend: RCG.codes.TEXTURE_BLENDS.includes(layer.textureBlend) ? layer.textureBlend : "multiply",
       opacity: typeof layer.textureOpacity === "number" && layer.textureOpacity >= 0 && layer.textureOpacity <= 1 ? layer.textureOpacity : 1 } : null;
     const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (base ? `|base ${base} ${sheetName}` : "")
-      + (texture ? `|texture ${imageId(texture.image)} ${texture.blend} ${texture.opacity}` : ""), id = `${imageId(image)}|${sig}`;
+      + (texture ? `|texture ${imageId(texture.image)} ${texture.blend} ${texture.opacity}` : "") + (kf ? kf.sig : ""), id = `${imageId(image)}|${sig}`;
     let hit = mapped.get(id);
     if (!hit) {
       const hidden = base ? new Uint8Array(image.width * image.height) : null;
-      hit = sheet && RCG.codes ? RCG.codes.apply(image, sheet, hidden) : image;
+      const filled = kf ? RCG.keyFills.apply(image, kf) : null;   // key fills come before the code sheet and win over it
+      hit = sheet && RCG.codes ? RCG.codes.apply(filled ? filled.image : image, sheet, hidden) : filled ? filled.image : image;
+      if (filled) RCG.keyFills.keep(hit, filled.image, filled.fixed, hidden);
       if (base) hit = RCG.codes.applyBase(hit, base, RCG.codes.faceMask(sheetName), hidden, texture);
       if (mapped.size >= 24) mapped.delete(mapped.keys().next().value);
       mapped.set(id, hit);

@@ -8,7 +8,7 @@ import { deflateSync, inflateSync, inflateRawSync, gunzipSync } from "node:zlib"
 import { join, resolve, basename } from "node:path";
 import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "keyfills", "project", "compose", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
 const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template, codes, pdn } = RCG;
@@ -111,6 +111,7 @@ function list() {
     about: "An image layer may have codes: \"<sheetId>\". The id names a sheet in the outfit's top-level codeSheets. Each code colour of the picture is replaced as the sheet says. `node tools/rcg.mjs codes <picture.png>` prints a starter sheet.",
     outfitField: { codeSheets: { "<sheetId>": { name: "text, 60 characters or fewer", tolerance: "whole number 0 to 32 (default 0): how far a colour may be from a code colour, on each of red, green and blue", others: "keep (default) or hide: what happens to colours no code matches", codes: [{ color: "#rrggbb", to: "black | white | #rrggbb | hide | keep", opacity: "0 to 1 (default 1)" }] } } },
     rules: "A pixel with alpha 0 stays clear. Otherwise the first code within tolerance wins. black, white and #rrggbb give that colour with alpha = round(opacity * pixel alpha). hide makes the pixel clear. keep leaves it. No match: others decides.",
+    keyFills: "An image layer may have keyFills: [{ color: \"#rrggbb\", fill: \"#rrggbb\", tolerance: 0-255 (default: the code sheet tolerance, or 0), shade: true|false, texture: \"img:<key>\", textureBlend, textureOpacity }]. Each key colour of the picture becomes its own fill, before the code sheet.",
     file: { format: "rcg-code-sheet", version: 1, name: "...", tolerance: 0, others: "keep", codes: ["..."] },
   };
   return { format: P.FORMAT, version: P.VERSION, rigs: ["r6", "r15"], sheets: P.SHEETS, sections, garments, layerKinds: kinds, details, blends: P.BLENDS, patterns: RCG.fabric.PATTERNS, fonts: P.FONTS, anchors, colourCodes };

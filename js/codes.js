@@ -14,6 +14,7 @@
 //   RCG.codes.apply(image, sheet, hidden?)  -> a new { width, height, data }; `hidden` (a Uint8Array, one byte per
 //                                      pixel) is set to 1 where a code or `others: "hide"` cleared a drawn pixel
 //   RCG.codes.applyBase(image, base, mask, hidden?, texture?) -> the picture with the base colour (and a blended texture) under it, inside `mask`
+//   RCG.codes.mixChannel               -> { multiply, overlay, normal }: one channel of a texture over a colour, both 0..1 (key fills use it too)
 //   RCG.codes.faceMask(sheet)          -> 1 where the template has a face (sheet "shirt" or "pants"), else 0
 //   RCG.codes.baseFits(image)          -> true when a base colour can apply (the picture is 585x559)
 //   RCG.codes.palette(image, limit)    -> { colors: [{ color, count }], total, more }
@@ -216,5 +217,5 @@
     }
   }
 
-  RCG.codes = { TARGETS, TEXTURE_BLENDS, OTHERS, MAX_TOLERANCE, apply, applyBase, faceMask, baseFits, palette, unmapped, find, signature, validate };
+  RCG.codes = { TARGETS, TEXTURE_BLENDS, OTHERS, MAX_TOLERANCE, apply, applyBase, mixChannel, faceMask, baseFits, palette, unmapped, find, signature, validate };
 })(globalThis.RCG || (globalThis.RCG = {}));
