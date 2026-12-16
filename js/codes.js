@@ -157,6 +157,17 @@
     return listOf(map);
   }
 
+  /** A function (r, g, b) -> true when a code of `sheet` matches that colour. */
+  function matcher(sheet) {
+    const c = compile(sheet), seen = new Map();
+    return (r, g, b) => {
+      const key = (r << 16) | (g << 8) | b;
+      let hit = seen.get(key);
+      if (hit === undefined) seen.set(key, hit = !!match(c, r, g, b));
+      return hit;
+    };
+  }
+
   /** The code of `sheet` that wins for this colour ("#rrggbb"), or null. */
   function find(sheet, color) {
     const c = compile(sheet), [r, g, b] = rgbOf(color), code = match(c, r, g, b);
@@ -216,5 +227,5 @@
     }
   }
 
-  RCG.codes = { TARGETS, TEXTURE_BLENDS, OTHERS, MAX_TOLERANCE, apply, applyBase, faceMask, baseFits, palette, unmapped, find, signature, validate };
+  RCG.codes = { TARGETS, TEXTURE_BLENDS, OTHERS, MAX_TOLERANCE, apply, applyBase, faceMask, baseFits, palette, unmapped, matcher, find, signature, validate };
 })(globalThis.RCG || (globalThis.RCG = {}));

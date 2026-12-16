@@ -184,6 +184,20 @@
     }
   }
 
+  // A recolour step whose `select` matches no pixel of the picture does nothing.
+  function recolourChecks(project, images, out) {
+    if (!RCG.recolour || !images) return;
+    for (const sheet of ["shirt", "pants"]) for (const layer of project.sheets[sheet] || []) {
+      if (layer.hidden || layer.kind !== "image" || !Array.isArray(layer.recolour)) continue;
+      const image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+      if (!image?.data) continue;
+      layer.recolour.forEach((e, i) => {
+        if (e && e.select && RCG.recolour.selectCount(image, e) === 0)
+          add(out, "warn", "recolour-no-match", `Step ${i + 1} of the recolour on the picture layer ${layer.id} on the ${sheet} sheet selects colour ${e.select.color} within ${e.select.hue ?? 30} degrees of hue, but no pixel of the picture matches. The step does nothing.`, sheet, layer.id);
+      });
+    }
+  }
+
   // ---- Public --------------------------------------------------------------------------------------------
 
   function run(project, sheets, images) {
@@ -193,6 +207,7 @@
       if (pic) pixelChecks(sheet, pic, out);
     }
     if (project && project.sheets) codeChecks(project, images, out);
+    if (project && project.sheets) recolourChecks(project, images, out);
     if (project && project.rig === "r15" && project.sheets) cutRowChecks(project, images, out);
     return out;
   }

@@ -16,7 +16,7 @@
   /** api: { project(), commit(group), update(), say(text), save(blob, name), el, garment(), pictures(), addPicture(file) -> key, composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
   function create(api) {
     const { el } = api, $ = id => document.getElementById(id);
-    const state = { tool: "move", selected: null, drag: null, sym: false };
+    const state = { tool: "move", selected: null, drag: null, sym: false, pickFor: null };
 
     const sheetName = () => api.garment();
     const layers = () => api.project().sheets[sheetName()];
@@ -174,6 +174,7 @@
         clear.addEventListener("click", () => { layer.strokes = []; api.commit(); renderInspector(); });
         form.append(el("span"), clear);
       }
+      if (layer.kind === "image" && RCG.recolour) recolourControls();
       if (layer.kind === "image" && RCG.codes) codeControls();
       if (layer.kind === "image" && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) baseControls();
       slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
@@ -182,6 +183,57 @@
       if (layer.kind === "image" || layer.kind === "text" || layer.kind === "paint")
         check("Only on the cloth below", () => layer.clip === true, v => { if (v) layer.clip = true; else delete layer.clip; });
       box.replaceChildren(form);
+
+      // Recolour (js/recolour.js): hue shift or tint of the picture's own colours, keeping its shading and outlines.
+      // Steps are applied in order. "Pick" then a click on the template reads the colour from the picture there.
+      function recolourControls() {
+        const steps = layer.recolour || [], pct = v => Math.round(v * 100);
+        const sub = (label, control) => row(label, control);
+        form.append(el("span", { textContent: "Recolour", style: "font-weight:600" }), el("span", { textContent: steps.length ? `${steps.length} step${steps.length === 1 ? "" : "s"}` : "none" }));
+        steps.forEach((e, j) => {
+          const at = (key, fallback) => (e[key] ?? fallback), g = key => group(`rc${j}${key}`);
+          const sl = (label, key, min, max, fallback, scale = 100, step = 1) => {
+            const input = sub(`  ${label}`, el("input", { type: "range", min, max, step, value: Math.round(at(key, fallback) * scale) }));
+            input.addEventListener("input", () => { e[key] = +input.value / scale; api.commit(g(key)); });
+          };
+          const mode = sub(`Step ${j + 1}`, el("select", {}, el("option", { value: "shift", textContent: "Shift colour" }), el("option", { value: "tint", textContent: "Tint to a colour" })));
+          mode.value = e.mode;
+          mode.addEventListener("change", () => { e.mode = mode.value; if (e.mode === "tint" && !e.to) e.to = "#556b2f"; api.commit(); renderInspector(); });
+          if (e.mode === "tint") {
+            const to = sub("  New colour", el("input", { type: "color", value: e.to || "#556b2f" }));
+            to.addEventListener("input", () => { e.to = to.value; api.commit(g("to")); });
+          } else {
+            sl("Hue (degrees)", "hue", -180, 180, 0, 1);
+            sl("Saturation", "saturation", -100, 100, 0);
+            sl("Lightness", "lightness", -100, 100, 0);
+          }
+          sl("Keep dark lines", "keepDark", 0, 100, 0.12);
+          sl("Keep greys", "keepGrey", 0, 100, e.mode === "tint" ? 0.06 : 0);
+          const only = sub("  Only some colours", el("input", { type: "checkbox", checked: !!e.select }));
+          only.addEventListener("change", () => {
+            if (only.checked) e.select = { color: "#c8a064", hue: 30, minSat: 0.15 }; else delete e.select;
+            api.commit(); renderInspector();
+          });
+          if (e.select) {
+            const color = sub("  Select colour", el("input", { type: "color", value: e.select.color }));
+            color.addEventListener("input", () => { e.select.color = color.value; api.commit(g("selc")); });
+            const picked = el("button", { type: "button", textContent: state.pickFor?.layer === layer.id && state.pickFor.step === j ? "Click the template..." : "Pick from template", title: "Then click the picture on the flat template to take its colour" });
+            picked.addEventListener("click", () => { state.pickFor = { layer: layer.id, step: j }; api.say("Click the picture on the flat template to take a colour."); renderInspector(); });
+            if (locked) picked.disabled = true;
+            form.append(el("span"), picked);
+            const range = sub("  Hue range", el("input", { type: "range", min: 0, max: 180, step: 1, value: e.select.hue ?? 30 }));
+            range.addEventListener("input", () => { e.select.hue = +range.value; api.commit(g("selh")); });
+            const sat = sub("  Least colourful %", el("input", { type: "range", min: 0, max: 100, step: 1, value: pct(e.select.minSat ?? 0.15) }));
+            sat.addEventListener("input", () => { e.select.minSat = +sat.value / 100; api.commit(g("sels")); });
+          }
+          const remove = el("button", { type: "button", textContent: "Remove step", disabled: locked });
+          remove.addEventListener("click", () => { steps.splice(j, 1); if (!steps.length) delete layer.recolour; api.commit(); renderInspector(); });
+          form.append(el("span"), remove);
+        });
+        const add = el("button", { type: "button", textContent: "Add recolour step", disabled: locked || steps.length >= 8 });
+        add.addEventListener("click", () => { (layer.recolour || (layer.recolour = [])).push({ mode: "tint", to: "#556b2f" }); api.commit(); renderInspector(); });
+        form.append(el("span"), add);
+      }
 
       // Base colour (js/codes.js applyBase): fills the inside of the template faces under a 585x559 picture.
       function baseControls() {
@@ -520,7 +572,24 @@
     // Keep getting the pointer's events while it is dragged off the canvas (not every pointer can be captured).
     const capture = e => { try { e.target.setPointerCapture(e.pointerId); } catch { /* fine */ } };
 
+    // "Pick from template": the colour of the selected picture (before its recolour) under the pointer.
+    function pickColour(e) {
+      const want = state.pickFor, layer = current();
+      state.pickFor = null;
+      if (!want || !layer || layer.id !== want.layer || !layer.recolour?.[want.step]?.select) return renderInspector();
+      const [sx, sy] = flatPoint(e), x = Math.floor(sx), y = Math.floor(sy);
+      const plain = { ...layer }; delete plain.recolour;
+      const data = api.composer.layerPixels(plain, sheetName(), api.project(), api.pictures(), api.hooks);
+      const i = (y * W + x) * 4;
+      if (data && x >= 0 && y >= 0 && x < W && y < H && data[i + 3] > 8) {
+        layer.recolour[want.step].select.color = "#" + [data[i], data[i + 1], data[i + 2]].map(v => Math.round(v).toString(16).padStart(2, "0")).join("");
+        api.commit();
+      } else api.say("No picture pixel there.");
+      renderInspector();
+    }
+
     function down(e, kind) {
+      if (state.pickFor && kind === "flat") { pickColour(e); return true; }
       const hit = hitOn(e, kind);
       if (paintTool()) {
         const d = hit && startStroke(hit);
