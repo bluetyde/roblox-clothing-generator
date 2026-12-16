@@ -39,3 +39,14 @@ test("a clean example has no errors", () => {
   const results = checks.run(project, sheetsOf(project));
   assert.deepEqual(results.filter(r => r.level === "error"), []);
 });
+
+test("text and wrapped layers are checked by the pixels compose draws, not a guessed box", () => {
+  const project = P.blank();
+  project.rig = "r15";
+  // Mid-chest text: clear of the torso's hidden rows 94-96. Wrapped text centred on row 95: crosses them.
+  P.addLayer(project, "shirt", { id: "T1", kind: "text", text: "NORTH", font: "pixel", color: "#ffffff", anchor: "torso.front", x: 0.5, y: 0.45, size: 14 });
+  P.addLayer(project, "shirt", { id: "T2", kind: "text", text: "LOW", font: "pixel", color: "#ffffff", anchor: "torso.wrap", x: 0.5, y: 95 / 128, size: 14 });
+  assert.deepEqual(P.validate(project), []);
+  const hits = checks.run(project, sheetsOf(project, {}), {}).filter(r => r.code === "cut-rows").map(r => r.layer);
+  assert.deepEqual(hits, ["T2"]);
+});

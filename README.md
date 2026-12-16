@@ -62,6 +62,10 @@ node tools/rcg.mjs render examples/street-hoodie.rcg.json --out out --sheets --v
 
 Outfit files are `.rcg.json` (the page's Save). `examples/` holds three to start from.
 
+## Agent skill
+
+`skill/SKILL.md` teaches an AI agent (Claude, Codex) to make an outfit from a plain request with the command-line tool: write an outfit file, check it, render `views.png`, look at it, fix it, and hand back the files and `spin.webp`. `skill/briefs/` has three example briefs and the outfit made for each. The tool never uploads; that stays the owner's job (`docs/UPLOAD.md`).
+
 ## Tests
 
 ```

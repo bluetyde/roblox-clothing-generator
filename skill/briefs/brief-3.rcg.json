@@ -1,0 +1,24 @@
+{
+ "format": "roblox-clothing-creator",
+ "version": 1,
+ "rig": "r15",
+ "skin": "#8d5a3b",
+ "shading": true,
+ "sheets": {
+  "shirt": [
+   { "id": "L1", "kind": "garment", "item": "tee", "params": { "color": "#f1f1ee", "color2": "#7a1020" } },
+   { "id": "L2", "kind": "shade", "params": { "strength": 0.4 } }
+  ],
+  "pants": [
+   { "id": "L3", "kind": "garment", "item": "joggers", "params": { "color": "#7a1020" } },
+   { "id": "L4", "kind": "garment", "item": "sneakers", "params": { "color": "#f4f4f4" } },
+   { "id": "L5", "kind": "paint", "sym": true, "strokes": [
+    { "tool": "line", "part": "torso", "color": "#ffffff", "size": 7, "pts": [[352, 98], [352, 128]] },
+    { "tool": "line", "part": "rleg", "color": "#ffffff", "size": 7, "pts": [[224, 0], [224, 108]] }
+   ] },
+   { "id": "L6", "kind": "shade", "params": { "strength": 0.5 } }
+  ],
+  "tshirt": []
+ },
+ "images": {}
+}

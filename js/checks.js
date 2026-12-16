@@ -109,22 +109,33 @@
     return [Math.max(rx, cx - hw), Math.max(ry, cy - hh), Math.min(rx + rw, cx + hw), Math.min(ry + rh, cy + hh), anchor];
   }
 
+  // Rows a layer paints in a hidden band. With compose loaded, its own pixels for the layer are used, so
+  // text, wrap anchors and mirrored copies count exactly as drawn; otherwise the layer's box (boxOf).
+  let composer = null;
+  function paintsIn(layer, sheet, project, images) {
+    if (RCG.compose?.create) {
+      composer = composer || RCG.compose.create();
+      const px = composer.layerPixels(layer, sheet, project, images || {});
+      return px ? (x0, y0, x1, y1) => {
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (px[(y * W + x) * 4 + 3]) return true;
+        return false;
+      } : null;
+    }
+    const box = boxOf(layer, project, images);
+    if (!box || box[2] <= box[0] || box[3] <= box[1]) return null;
+    return (x0, y0, x1, y1) => x0 < box[2] && x1 > box[0] && y0 < box[3] && y1 > box[1];
+  }
+
   function cutRowChecks(project, images, out) {
     for (const sheet of ["shirt", "pants"]) for (const layer of project.sheets[sheet] || []) {
       if (layer.hidden || (layer.kind !== "image" && layer.kind !== "text")) continue;
-      const box = boxOf(layer, project, images);
-      if (!box || box[2] <= box[0] || box[3] <= box[1]) continue;
-      const [x0, y0, x1, y1, anchor] = box, hit = [];
-      const parts = anchor === "sheet" ? PARTS[sheet] : PARTS[sheet].filter(p => p === anchor.split(".")[0]);
-      for (const part of parts) {
+      const paints = paintsIn(layer, sheet, project, images);
+      if (!paints) continue;
+      const hit = [];
+      for (const part of PARTS[sheet]) {
         const { name, bands } = HIDDEN[part], found = [];
-        for (const face of SIDES) {
-          if (anchor !== "sheet" && anchor !== `${part}.${face}`) continue;
-          const [rx, ry, rw, rh] = RECTS[part][face];
-          if (x1 <= rx || x0 >= rx + rw) continue;
-          const r0 = Math.max(y0, ry) - ry, r1 = Math.min(y1, ry + rh) - ry;
-          if (r1 <= r0) continue;
-          for (const [a, b] of bands) if (r0 < b && r1 > a && !found.includes(`${a}-${b}`)) found.push(`${a}-${b}`);
+        for (const [a, b] of bands) {
+          if (SIDES.some(face => { const [rx, ry, rw] = RECTS[part][face]; return paints(rx, ry + a, rx + rw, ry + b); })) found.push(`${a}-${b}`);
         }
         if (found.length) hit.push(`${name === "torso" ? "the torso" : `the ${name}s`} (rows ${found.join(", ")})`);
       }

@@ -1,0 +1,25 @@
+{
+ "format": "roblox-clothing-creator",
+ "version": 1,
+ "rig": "r15",
+ "skin": "#e0b48f",
+ "shading": true,
+ "sheets": {
+  "shirt": [
+   { "id": "L1", "kind": "garment", "item": "buttonup", "params": { "color": "#f4f4f1", "color2": "#c9c9c4" } },
+   { "id": "L2", "kind": "garment", "item": "blazer", "params": { "color": "#1c2a4a", "color2": "#c9a227" } },
+   { "id": "L3", "kind": "detail", "detail": "collar", "params": { "style": "Polo", "color": "#f4f4f1", "size": 0.3 } },
+   { "id": "L4", "kind": "detail", "detail": "buttons", "params": { "color": "#c9a227", "count": 3, "start": 0.3, "spacing": 16, "size": 2.6 } },
+   { "id": "L5", "kind": "detail", "detail": "pockets", "params": { "layout": "Chest", "style": "Patch", "side": "Left", "color": "#24365c", "size": 1.3 } },
+   { "id": "L6", "kind": "detail", "detail": "cuffs", "params": { "style": "Plain", "color": "#f4f4f1", "size": 5 } },
+   { "id": "L7", "kind": "shade", "params": { "strength": 0.6 } }
+  ],
+  "pants": [
+   { "id": "L8", "kind": "garment", "item": "slacks", "params": { "color": "#6b6f78" } },
+   { "id": "L9", "kind": "garment", "item": "dressshoes", "params": { "color": "#141414" } },
+   { "id": "L10", "kind": "shade", "params": { "strength": 0.5 } }
+  ],
+  "tshirt": []
+ },
+ "images": {}
+}

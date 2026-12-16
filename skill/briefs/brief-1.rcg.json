@@ -1,0 +1,20 @@
+{
+ "format": "roblox-clothing-creator",
+ "version": 1,
+ "rig": "r15",
+ "skin": "#c8a07a",
+ "shading": true,
+ "sheets": {
+  "shirt": [
+   { "id": "L1", "kind": "garment", "item": "hoodie", "params": { "color": "#1f4d36", "color2": "#e8e8e8" } },
+   { "id": "L2", "kind": "text", "text": "NORTH", "font": "bold", "size": 16, "color": "#ffffff", "outline": 1, "outlineColor": "#000000", "anchor": "torso.front", "x": 0.5, "y": 0.46 },
+   { "id": "L3", "kind": "shade", "params": { "strength": 0.5 } }
+  ],
+  "pants": [
+   { "id": "L4", "kind": "garment", "item": "joggers", "params": { "color": "#1a1b1f" } },
+   { "id": "L5", "kind": "garment", "item": "sneakers", "params": { "color": "#f4f4f4" } }
+  ],
+  "tshirt": []
+ },
+ "images": {}
+}
