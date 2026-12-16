@@ -22,4 +22,5 @@ test("sheet from name: end markers, and a mid-name sign only with an opposite-si
   assert.equal(sheetFromName("Vest - Edited 2.png", twins), null);          // a separator dash, no twin
   assert.equal(sheetFromName("Scarf + Hat.png", twins), null);              // "+" meaning "and"
   assert.equal(sheetFromName("T-Shirt.png", twins), null);                  // a dash inside a word
+  assert.equal(sheetFromName("Vest v2.0 +"), "shirt");                      // a title with no file type: ".0 +" is not one
 });

@@ -21,7 +21,8 @@
    *  ("Field Coat - (Worn)") counts only when `twins` (signKey of every name in the same folder) holds the same name with the
    *  opposite sign: on its own a mid-name dash is nearly always a separator ("Jacket - Edited") and a plus means "and". */
   function sheetFromName(name, twins) {
-    const base = name.replace(/\.[^.]+$/, "").trim();
+    // Only a known file type is cut off: the picker passes titles that have lost theirs already ("Vest v2.0 +").
+    const base = name.replace(/\.(png|pdn|jpe?g|jfif|webp|gif|bmp|dds|tga)$/i, "").trim();
     if (/\[\+\]/.test(base) || /\+$/.test(base)) return "shirt";
     if (/\[-\]/.test(base) || /-$/.test(base)) return "pants";
     if (!twins) return null;
