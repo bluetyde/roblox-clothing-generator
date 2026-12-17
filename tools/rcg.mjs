@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, 
 import { deflateSync, inflateSync, inflateRawSync, gunzipSync } from "node:zlib";
 import { join, resolve, basename } from "node:path";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "stylecheck", "piece", "checks", "rigs", "font", "raster", "views", "zip", "png", "webp", "pdn"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "stylecheck", "piece", "checks", "rigs", "font", "background", "raster", "views", "zip", "png", "webp", "pdn"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
 const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template, codes, pdn } = RCG;
@@ -134,7 +134,12 @@ function numberFlag(flags, name, fallback, { min, max, integer }) {
   return v;
 }
 
-const writePng = (path, rgba, w, h) => writeFileSync(path, png.encode(rgba, w, h, { deflate: deflateSync }));
+const writePng = (path, rgba, w, h) => {
+  const bytes = png.encode(rgba, w, h, { deflate: deflateSync });
+  if (bytes.length > png.ROBLOX_LIMIT) throw new Fail(`${path} is ${bytes.length} bytes, over Roblox's ${png.ROBLOX_LIMIT} byte limit (it should not be possible: ${png.worstCaseSize(w, h)} bytes is the most a ${w}x${h} picture can take)`, 1);
+  writeFileSync(path, bytes);
+  process.stdout.write(`${path}: ${(bytes.length / 1024).toFixed(0)} KB (Roblox's limit is 20 MB)\n`);
+};
 
 function render(file, flags) {
   if (!flags.out) throw new Fail(`render needs --out <dir>\n${USAGE}`, 2);

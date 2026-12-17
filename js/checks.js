@@ -46,7 +46,7 @@
     return m;
   }
 
-  function pixelChecks(sheet, pic, out) {
+  function pixelChecks(sheet, pic, out, own = false) {
     const [w, h] = SIZES[sheet], data = pic.data, total = w * h;
     if (pic.length !== total * 4 || (pic.width && (pic.width !== w || pic.height !== h))) {
       add(out, "error", "size", `The ${sheet} picture is the wrong size. Roblox needs ${w} by ${h} pixels.`, sheet);
@@ -74,7 +74,7 @@
       add(out, "info", "skin-shows", `${label(clear)} pixels of the ${sheet} picture, on parts of the body that Roblox shows, are fully clear. Skin shows through there.`, sheet);
     }
     if (semi) add(out, "info", "semi-transparent", `${label(semi)} pixels of the ${sheet} picture are partly see-through. The skin or the shirt under them will show through, so they may look different in Roblox.`, sheet);
-    if (outside) add(out, "warn", "outside-template", `${label(outside)} pixels of the ${sheet} picture are drawn outside the template's squares. Roblox ignores them.`, sheet);
+    if (outside && !own) add(out, "warn", "outside-template", `${label(outside)} pixels of the ${sheet} picture are drawn outside the template's squares. Roblox ignores them.`, sheet);
   }
 
   // ---- Where a picture or text layer lies on the sheet ---------------------------------------------------
@@ -439,14 +439,56 @@
     }
   }
 
+  // ---- Our own background: credits ---------------------------------------------------------------------
+
+  const ONE_PIECE = 0.7;
+  const nameOfLayer = layer => layer.name || /^img:(.+)$/.exec(layer.src || "")?.[1] || layer.id;
+
+  function creditChecks(project, images, out) {
+    const B = RCG.background;
+    for (const sheet of ["shirt", "pants"]) {
+      const warned = new Set();
+      for (const { layer, key } of B.sheetKeys(project, sheet)) {
+        if (String(project.credits?.[key] ?? "").trim() || warned.has(layer.id)) continue;
+        warned.add(layer.id);
+        add(out, "warn", "credit-missing", `Picture layer ${layer.id} '${nameOfLayer(layer)}' has no credit: with our background its maker is named nowhere.`, sheet, layer.id);
+      }
+      const placed = B.layout(project, sheet);
+      if (placed.dropped) add(out, "warn", "credit-overflow", `Not every credit fits on the ${sheet} picture: ${placed.shown} of ${placed.total} are written and the rest is shown as +${placed.dropped} MORE. Shorten the credits or the title.`, sheet);
+    }
+    if (!RCG.compose?.create) return;
+    composer = composer || RCG.compose.create();
+    // One picture (linked halves count as one) that covers most of the clothing is close to an edit of its maker's asset.
+    const groups = new Map();
+    let total = 0;
+    for (const sheet of ["shirt", "pants"]) {
+      const mask = maskOf(sheet);
+      for (let i = 0; i < mask.length; i++) total += mask[i];
+      for (const layer of project.sheets[sheet] || []) {
+        if (layer.hidden || layer.kind !== "image") continue;
+        const own = composer.layerPixels(layer, sheet, project, images || {});
+        if (!own) continue;
+        let n = 0;
+        for (let i = 0; i < mask.length; i++) if (mask[i] && own[i * 4 + 3] >= 128) n++;
+        const id = layer.link !== undefined ? `link:${layer.link}` : `layer:${layer.id}`, g = groups.get(id) || groups.set(id, { layer, sheet, n: 0 }).get(id);
+        g.n += n;
+      }
+    }
+    for (const { layer, sheet, n } of groups.values()) {
+      if (total && n / total >= ONE_PIECE)
+        add(out, "info", "one-piece", `${layer.id} '${nameOfLayer(layer)}' covers ${Math.round((100 * n) / total)}% of the clothing: an outfit that is mostly one maker's piece is close to an edit of their asset; check their terms before replacing their mark.`, sheet, layer.id);
+    }
+  }
+
   // ---- Public --------------------------------------------------------------------------------------------
 
   function run(project, sheets, images) {
     const out = [];
     for (const sheet of Object.keys(SIZES)) {
       const pic = unpack(sheet, sheets);
-      if (pic) pixelChecks(sheet, pic, out);
+      if (pic) pixelChecks(sheet, pic, out, sheet !== "tshirt" && !!RCG.background?.isOwn(project));
     }
+    if (project && project.sheets && RCG.background?.isOwn(project)) creditChecks(project, images, out);
     if (project && project.sheets) codeChecks(project, images, out);
     if (project && project.sheets) partToolChecks(project, images, out);
     if (project && project.sheets) recolourChecks(project, images, out);

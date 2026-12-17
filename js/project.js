@@ -2,7 +2,8 @@
 //
 // A project is plain data: { format, version, rig, skin, shading, sheets: { shirt, pants, tshirt }, images, codeSheets? }.
 // Each sheet is a list of layers, bottom to top. Pictures live in `images` as data URLs. `codeSheets` is optional:
-// colour code sheets by id (js/codes.js), which an image layer picks with `codes: "<id>"`.
+// colour code sheets by id (js/codes.js), which an image layer picks with `codes: "<id>"`. Also optional: `background`
+// { mode: "makers" | "own", color, title, image: "img:<key>", pixel: 1-32, focus: [x, y] } and `credits` { "<image key>": text } (js/background.js).
 (function (RCG) {
   "use strict";
   const O = RCG.outfit, { PATTERNS } = RCG.fabric, { RECTS, PARTS } = RCG.template;
@@ -158,6 +159,7 @@
     if (typeof images !== "object" || Array.isArray(images)) bad("images", "must be an object of data URLs");
     else for (const [key, url] of Object.entries(images))
       if (typeof url !== "string" || !/^data:image\/(png|jpeg|webp);base64,/.test(url)) bad(`images.${key}`, "must be a png, jpeg or webp data URL");
+    checkBackground(project, images, bad);
     if (!project.sheets || typeof project.sheets !== "object") return bad("sheets", "must list the layers of shirt, pants and tshirt"), errors;
     if (RCG.codes) RCG.codes.validate(project, bad);
     if (RCG.keyFills) RCG.keyFills.validate(project, bad);
@@ -191,6 +193,40 @@
       });
     }
     return errors;
+  }
+
+  // `background` and `credits` (both optional): our own area outside the template's squares, and who made each picture.
+  function checkBackground(project, images, bad) {
+    const bg = project.background, credits = project.credits;
+    if (bg !== undefined) {
+      if (!bg || typeof bg !== "object" || Array.isArray(bg)) bad("background", 'must be an object like { "mode": "own" }');
+      else {
+        if (!["makers", "own"].includes(bg.mode)) bad("background.mode", 'must be "makers" or "own"');
+        if (bg.color !== undefined && !isHex(bg.color)) bad("background.color", "must be a colour like #2f3237");
+        if (bg.title !== undefined && !(typeof bg.title === "string" && bg.title.length <= 40)) bad("background.title", "must be text of 40 characters or fewer");
+        if (bg.image !== undefined) {
+          const key = typeof bg.image === "string" && /^img:(.+)$/.exec(bg.image)?.[1];
+          if (!key) bad("background.image", 'must look like "img:name"');
+          else if (typeof images !== "object" || images === null || !Object.hasOwn(images, key)) bad("background.image", `no picture named "${key}" in images`);
+        }
+        if (bg.pixel !== undefined && !(Number.isInteger(bg.pixel) && bg.pixel >= 1 && bg.pixel <= 32)) bad("background.pixel", "must be a whole number from 1 to 32");
+        if (bg.focus !== undefined && !(Array.isArray(bg.focus) && bg.focus.length === 2 && bg.focus.every(v => isNum(v) && v >= 0 && v <= 1))) bad("background.focus", "must be [x, y], each from 0 to 1");
+      }
+    }
+    if (credits !== undefined) {
+      if (!credits || typeof credits !== "object" || Array.isArray(credits)) bad("credits", "must be an object of credit text by picture name");
+      else for (const [key, text] of Object.entries(credits)) {
+        if (typeof images !== "object" || images === null || !Object.hasOwn(images, key)) bad(`credits.${key}`, `no picture named "${key}" in images`);
+        if (typeof text !== "string" || text.length > 80) bad(`credits.${key}`, "must be text of 80 characters or fewer");
+      }
+    }
+  }
+
+  /** Drop credits of pictures that are no longer in the project (a picture was removed). */
+  function pruneCredits(project) {
+    if (!project.credits) return;
+    for (const key of Object.keys(project.credits)) if (!Object.hasOwn(project.images || {}, key) || !project.credits[key]) delete project.credits[key];
+    if (!Object.keys(project.credits).length) delete project.credits;
   }
 
   function checkGarment(layer, sheet, at, bad) {
@@ -341,7 +377,7 @@
 
   RCG.project = {
     FORMAT, VERSION, SHEETS, KINDS, BLENDS, FONTS, TOOLS, ProjectError,
-    blank, create, validate, migrate, toJSON, fromJSON, clone, fromState,
+    blank, create, validate, migrate, toJSON, pruneCredits, fromJSON, clone, fromState,
     LINKED, linkedLayers, syncLink, linkLayers, unlink,
     newId, wear, setParam, paramsOf, find, garmentLayers, addLayer, levelOf, setLevel, replaceGarments, anchorsOf,
   };

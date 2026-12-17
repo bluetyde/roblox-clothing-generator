@@ -14,6 +14,7 @@
 // A layer with `sym: true` is also drawn on the opposite side of the body (the body's left/right symmetry,
 // not a flip of the sheet). A layer anchored to "part.wrap" (for example "torso.wrap") is placed on the strip
 // that goes once around that body part, so it runs from the front onto the side without a seam.
+// With project.background.mode "own", the shirt and pants sheets get our colour outside the faces and credits (js/background.js).
 (function (RCG) {
   "use strict";
   const { W, H, RECTS, BOXES, paint } = RCG.template;
@@ -502,6 +503,7 @@
       const shirt = stack(sheets.shirt, "shirt", SHEET, project, images, hooks, used);
       const pants = stack(sheets.pants, "pants", SHEET, project, images, hooks, used);
       const [x, y] = RECTS.torso.front;
+      if (RCG.background?.isOwn(project)) { RCG.background.apply(shirt, "shirt", project, images); RCG.background.apply(pants, "pants", project, images); }   // js/background.js
       const tshirt = stack(sheets.shirt, "tshirt", { width: TSHIRT, height: TSHIRT, scale: 4, ox: x, oy: y }, project, images, hooks, used, isArt);
       for (const slot of cache.keys()) if (!used.has(slot)) cache.delete(slot);
       return { shirt, pants, tshirt };

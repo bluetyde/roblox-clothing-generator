@@ -26,8 +26,10 @@
 <script src="js/preview.js" defer></script>
 <script src="js/rigs.js" defer></script>
 <script src="js/font.js" defer></script>
+<script src="js/background.js" defer></script>
 <script src="js/raster.js" defer></script>
 <script src="js/views.js" defer></script>
+<script src="js/png.js" defer></script>
 <script src="js/webp.js" defer></script>
 <script src="js/pdn.js" defer></script>
 <script src="js/zip.js" defer></script>
@@ -126,6 +128,37 @@
     <details class="section">
       <summary><h2>Details and shading</h2><span>collars, cuffs, seams, pockets, zips, buttons, folds</span></summary>
       <div class="body" id="details-panel"></div>
+    </details>
+    <details class="section">
+      <summary><h2>Outside the squares</h2><span>the unused part of the shirt and pants pictures</span></summary>
+      <div class="body">
+        <div class="row">
+          <label class="check" for="bg-mode">Outside the squares</label>
+          <select id="bg-mode" title="Roblox ignores everything outside the template's squares, but people who open the file see it">
+            <option value="makers">Makers' art</option>
+            <option value="own">Our background with credits</option>
+          </select>
+        </div>
+        <div id="bg-own" hidden>
+          <div class="row">
+            <label class="check" for="bg-color">Colour</label>
+            <input type="color" id="bg-color" value="#2f3237" aria-label="Background colour">
+            <label class="check" for="bg-title">Title</label>
+            <input type="text" id="bg-title" maxlength="40" placeholder="Optional, up to 40 characters">
+          </div>
+          <div class="row">
+            <button type="button" id="bg-image" title="A picture, pixelated, as the background behind the credits">Picture</button>
+            <button type="button" id="bg-image-remove" hidden>Remove picture</button>
+            <input type="file" id="bg-file" accept="image/png,image/jpeg,image/webp" hidden>
+          </div>
+          <div class="row" id="bg-picture-controls" hidden>
+            <label class="check" for="bg-pixel">Block size <input type="range" id="bg-pixel" min="1" max="32" step="1" value="8"> <output id="bg-pixel-value">8</output></label>
+            <label class="check" for="bg-focus" title="Which part of the picture shows, along the side that is cropped">Position <input type="range" id="bg-focus" min="0" max="100" step="1" value="50"></label>
+          </div>
+          <p class="note">Credits: who made each picture. They are written on the background of each sheet the picture is used on.</p>
+          <div id="credits-list"></div>
+        </div>
+      </div>
     </details>
     <details class="section" open>
       <summary><h2>Export checks</h2><span>what Roblox will show</span></summary>

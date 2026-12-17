@@ -184,11 +184,102 @@
   function render() {
     clearTimeout(pending);
     pending = 0;
+    P.pruneCredits(project);
     sheets = composer.render(project, pictures(), hooks);
+    renderBackground();
     for (const garment of O.GARMENTS) composite[garment].getContext("2d").putImageData(new ImageData(sheets[garment], W, H), 0, 0);
     drawView();
     refreshChecks();
   }
+
+  // "Outside the squares" (js/background.js): the setting, the colour and title, and one credit box per picture a layer uses.
+  // The credit boxes are rebuilt only when the list of pictures changes, so typing is not interrupted.
+  let creditsShape = "";
+  function renderBackground() {
+    const bg = project.background || {}, own = bg.mode === "own", B = RCG.background;
+    $("bg-mode").value = own ? "own" : "makers";
+    $("bg-own").hidden = !own;
+    if (document.activeElement !== $("bg-color")) $("bg-color").value = B.colourOf(project);
+    if (document.activeElement !== $("bg-title")) $("bg-title").value = bg.title || "";
+    if (!own) return;
+    const imageKey = B.imageKey(project), focus = B.focusOf(project), tall = (decoded.get(imageKey)?.image.height ?? 0) * W > (decoded.get(imageKey)?.image.width ?? 0) * H;
+    $("bg-image").textContent = imageKey ? "Change picture" : "Picture";
+    $("bg-image-remove").hidden = !imageKey;
+    $("bg-picture-controls").hidden = !imageKey;
+    $("bg-pixel").value = B.pixelOf(project);
+    $("bg-pixel-value").textContent = B.pixelOf(project);
+    $("bg-focus").value = Math.round(100 * focus[tall ? 1 : 0]);
+    const labels = new Map();   // picture key -> the names of the layers that use it
+    if (imageKey) labels.set(imageKey, ["Background picture"]);
+    for (const sheet of P.SHEETS) for (const layer of project.sheets[sheet])
+      for (const key of B.keysOf(layer)) (labels.get(key) || labels.set(key, []).get(key)).push(layer.name || key);
+    const shape = JSON.stringify([...labels].map(([key, names]) => [key, [...new Set(names)].join(", ")]));
+    const box = $("credits-list");
+    if (shape !== creditsShape) {
+      creditsShape = shape;
+      box.replaceChildren();
+      for (const [key, names] of labels) {
+        const input = el("input", { type: "text", maxLength: 80, id: `credit-${key}`, placeholder: "Maker and source, up to 80 characters" });
+        input.dataset.key = key;
+        input.addEventListener("input", () => {
+          if (input.value.trim()) (project.credits ||= {})[key] = input.value; else if (project.credits) delete project.credits[key];
+          commit(`credit:${key}`);
+        });
+        box.append(el("label", { className: "check", textContent: `${[...new Set(names)].join(", ")} ` }, input));
+      }
+      if (!labels.size) box.append(el("p", { className: "note", textContent: "No pictures in this outfit yet." }));
+    }
+    for (const input of box.querySelectorAll("input")) {
+      const want = project.credits?.[input.dataset.key] ?? "";
+      if (document.activeElement !== input && input.value !== want) input.value = want;
+    }
+  }
+  const setBackground = (key, value) => {
+    const bg = { mode: "makers", ...project.background };
+    if (value === "" || value === undefined) delete bg[key]; else bg[key] = value;
+    project.background = bg;
+  };
+  // A picture for the background: scaled down (never up) so it just covers the template, and kept as a PNG.
+  async function setBackgroundPicture(file) {
+    const bitmap = await createImageBitmap(file);
+    const s = Math.min(1, Math.max(W / bitmap.width, H / bitmap.height));
+    const canvas = newCanvas(Math.max(1, Math.round(bitmap.width * s)), Math.max(1, Math.round(bitmap.height * s)));
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const old = RCG.background.imageKey(project);
+    let n = 1;
+    while (`background${n}` in project.images) n++;
+    const key = `background${n}`;
+    project.images[key] = canvas.toDataURL("image/png");
+    setBackground("image", `img:${key}`);
+    if (old) delete project.images[old];
+    await syncImages();
+    commit();
+  }
+  $("bg-image").addEventListener("click", () => $("bg-file").click());
+  $("bg-file").addEventListener("change", async e => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try { await setBackgroundPicture(file); } catch { say(`${file.name} couldn't be read.`); }
+  });
+  $("bg-image-remove").addEventListener("click", () => {
+    const key = RCG.background.imageKey(project);
+    setBackground("image", "");
+    if (key && !P.SHEETS.some(s => project.sheets[s].some(l => l.src === `img:${key}` || l.texture === `img:${key}`))) delete project.images[key];
+    commit();
+  });
+  $("bg-pixel").addEventListener("input", e => { setBackground("pixel", +e.target.value); commit("bg-pixel"); });
+  $("bg-focus").addEventListener("input", e => {
+    const f = [...RCG.background.focusOf(project)], img = decoded.get(RCG.background.imageKey(project))?.image;
+    f[img && img.height * W > img.width * H ? 1 : 0] = +e.target.value / 100;
+    setBackground("focus", f);
+    commit("bg-focus");
+  });
+  $("bg-mode").addEventListener("change", e => { setBackground("mode", e.target.value); commit(); });
+  $("bg-color").addEventListener("input", e => { setBackground("color", e.target.value); commit("bg-color"); });
+  $("bg-title").addEventListener("input", e => { setBackground("title", e.target.value); commit("bg-title"); });
 
   const sheetsForRaster = () => ({ shirt: { width: W, height: H, data: sheets.shirt }, pants: { width: W, height: H, data: sheets.pants } });
 
@@ -447,11 +538,14 @@
     return canvas;
   }
 
+  const sizeText = bytes => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+
   async function downloadGarment(garment) {
     render();
     if (C.isBlank(sheets[garment])) return say(`There's nothing on the ${garment} to save.`);
-    saveBlob(await pngBlob(composite[garment]), `${garment}.png`);
-    say(`Saved ${garment}.png (585×559).`);
+    const blob = await pngBlob(composite[garment]);
+    saveBlob(blob, `${garment}.png`);
+    say(`Saved ${garment}.png (${sizeText(blob.size)}; Roblox's limit is 20 MB).${blob.size > RCG.png.ROBLOX_LIMIT ? " That is over the limit: Roblox will refuse it." : ""}`);
   }
 
   // A classic T-shirt is one square picture on the chest: the front graphics and logos, without the fabric.
@@ -523,6 +617,7 @@
 
   // The project file: everything, pictures included.
   $("save-project").addEventListener("click", () => {
+    P.pruneCredits(project);
     saveBlob(new Blob([P.toJSON(project)], { type: "application/json" }), "clothing.rcg.json");
     say("Saved clothing.rcg.json. Open it later with Open project.");
   });

@@ -192,5 +192,14 @@
     return { width, height, data };
   }
 
-  RCG.png = { encode, decode };
+  /** Roblox's upload limit for an image file: 20 MB. */
+  const ROBLOX_LIMIT = 20 * 1024 * 1024;
+
+  /** The most bytes encode() can make for a width x height RGBA picture, with stored blocks or any real deflate (incompressible data). */
+  function worstCaseSize(width, height) {
+    const raw = (width * 4 + 1) * height;
+    return 8 + (12 + 13) + (12 + 2 + raw + Math.ceil(raw / 16383) * 5 + 4) + 12;
+  }
+
+  RCG.png = { encode, decode, ROBLOX_LIMIT, worstCaseSize };
 })(globalThis.RCG || (globalThis.RCG = {}));
