@@ -230,6 +230,34 @@
     }
   }
 
+  // Whole-sheet pictures measured on their own (js/piece.js): a missing base colour, a layer the codes empty, a repeating pattern.
+  const FACE_NAMES = { torso: "torso", rlimb: "right arm or leg", llimb: "left arm or leg" };
+  const faceName = key => { const [g, f] = key.split("."); return `${FACE_NAMES[g]} ${f}`; };
+  function pieceChecks(layer, sheet, project, images, out) {
+    if (!RCG.piece || layer.hidden || layer.kind !== "image" || (layer.anchor || "sheet") !== "sheet") return;
+    let image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];
+    if (!image?.data || !RCG.codes.baseFits(image)) return;
+    const PT = RCG.parttools;
+    if (PT && PT.active(layer) && PT.fits(image)) image = PT.apply(image, layer);
+    const codes = layer.codes ? project.codeSheets?.[layer.codes] || null : null, m = RCG.piece.measure(image, codes), L = RCG.piece.LIMITS;
+    const sheetName = codes ? `"${codes.name || layer.codes}"` : "";
+    const keyed = Array.isArray(layer.keyFills) && layer.keyFills.length > 0;   // key fills change which pixels the codes hide: not measured here
+    if (!keyed && !layer.base && m.needsBase) {
+      const top = Object.entries(m.clearInside).filter(([, n]) => n > 0).sort((p, q) => q[1] - p[1]).slice(0, 3).map(([k, n]) => `${faceName(k)} (${label(n)})`);
+      add(out, "warn", "base-missing",
+        `The picture layer ${layer.id} on the ${sheet} sheet has fully clear areas inside the template (most on the ${top.join(", ")}) next to pixels that the colour codes ${sheetName} hide. Whatever is below the layer will show through there. The maker probably left these areas for the wearer's colour: set a Base colour on the layer.`,
+        sheet, layer.id);
+    }
+    if (!keyed && m.nearlyEmpty && m.hidden >= L.hideMin)
+      add(out, "warn", "layer-empty",
+        `The picture layer ${layer.id} on the ${sheet} sheet shows almost nothing (${(m.visibleShare * 100).toFixed(2)}% of the template's squares) because the colour codes ${sheetName} hide ${label(m.hidden)} pixels. Check that the code sheet matches the picture.`,
+        sheet, layer.id);
+    if (!codes && m.periodic && m.periodic.strength >= L.periodStrength && m.periodic.coverage >= L.periodCoverage)
+      add(out, "info", "repeating-pattern",
+        `The picture layer ${layer.id} on the ${sheet} sheet is a regular repeating pattern of thin marks over most of the garment. That reads as a printed camo and may look odd; a dirt or wear overlay looks better with uneven, cloudy marks.`,
+        sheet, layer.id);
+  }
+
   // A coded layer whose picture has colours that no code in its sheet matches: say how many and how many pixels.
   function codeChecks(project, images, out) {
     if (!RCG.codes || !images) return;
@@ -244,6 +272,7 @@
         if (!tex) add(out, "warn", "texture-missing", `The picture layer ${layer.id} on the ${sheet} sheet names the texture ${JSON.stringify(layer.texture)}, but there is no such picture in the project. The base colour is drawn without a texture.`, sheet, layer.id);
         else if (!layer.base) add(out, "info", "texture-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has a texture but no base colour. The texture only works under a base colour, so it is ignored.`, sheet, layer.id);
       }
+      pieceChecks(layer, sheet, project, images, out);
       if (!layer.hidden && layer.kind === "image" && Array.isArray(layer.keyFills) && RCG.keyFills) keyFillChecks(layer, sheet, project, images, out);
       if (layer.hidden || layer.kind !== "image" || !layer.codes) continue;
       const codes = project.codeSheets?.[layer.codes], image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];

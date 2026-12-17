@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
-for (const file of ["template", "fabric", "items", "outfit", "codes", "project", "compose", "checks", "zip", "png"]) await import(`../js/${file}.js`);
+for (const file of ["template", "fabric", "items", "outfit", "codes", "project", "compose", "piece", "checks", "zip", "png"]) await import(`../js/${file}.js`);
 const { project: P, compose, checks, png } = globalThis.RCG;
 
 const sheetsOf = (project, images) => compose.render(project, images);
@@ -72,4 +72,69 @@ test("a colour outside the code sheet that fills a whole face is flagged as a mi
   assert.equal(hit[0].level, "warn");
   assert.match(hit[0].message, /#4c453c .*torso bottom/);
   assert.equal(run([red, { color: "#4c453c", to: "hide", opacity: 1 }]).length, 0);
+});
+
+// ---- Whole-sheet picture checks (js/piece.js): made-up pictures only ------------------------------------------------
+
+const SQUARES = [[231, 74, 128, 128], [427, 74, 128, 128], [165, 74, 64, 128], [361, 74, 64, 128], [231, 8, 128, 64], [231, 204, 128, 64],
+  [217, 355, 64, 128], [85, 355, 64, 128], [151, 355, 64, 128], [19, 355, 64, 128], [217, 289, 64, 64], [217, 485, 64, 64],
+  [308, 355, 64, 128], [440, 355, 64, 128], [506, 355, 64, 128], [374, 355, 64, 128], [308, 289, 64, 64], [308, 485, 64, 64]];
+// A 585x559 picture: `paint(x, y)` gives [r, g, b, a] for pixels inside the template squares, everything else is clear.
+function sheetPicture(paint) {
+  const d = new Uint8ClampedArray(585 * 559 * 4);
+  for (const [x0, y0, w, h] of SQUARES) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+    const c = paint(x - x0, y - y0, x, y);
+    if (c) d.set(c, (y * 585 + x) * 4);
+  }
+  return { width: 585, height: 559, data: d };
+}
+function pieceProject(pic, layerExtra = {}, codes = null) {
+  const project = P.blank();
+  project.images.pic = "data:image/png;base64," + Buffer.from(png.encode(pic.data, 585, 559, { deflate: deflateSync })).toString("base64");
+  if (codes) project.codeSheets = { k: codes };
+  P.addLayer(project, "shirt", { id: "L1", kind: "image", src: "img:pic", anchor: "sheet", ...(codes ? { codes: "k" } : {}), ...layerExtra });
+  const images = { pic };
+  return { results: () => checks.run(project, sheetsOf(project, images), images), project };
+}
+const PURPLE_HIDE = { name: "purple hide", tolerance: 0, others: "keep", codes: [{ color: "#b200ff", to: "hide", opacity: 1 }] };
+
+test("a hidden key colour beside a clear strap warns for a missing base colour, and a base colour silences it", () => {
+  // Purple everywhere (hidden by the code), except a diagonal strap on the torso front: black outlines, clear inside.
+  const strap = (fx, fy, x, y) => {
+    if (!(x >= 231 && x < 359 && y >= 74 && y < 202)) return [178, 0, 255, 255];
+    const t = fx - fy;                                       // diagonal band, 20 px across
+    return t >= 0 && t < 20 ? (t === 0 || t === 19 ? [0, 0, 0, 255] : [0, 0, 0, 0]) : [178, 0, 255, 255];
+  };
+  const pic = sheetPicture(strap);
+  const hit = pieceProject(pic, {}, PURPLE_HIDE).results().filter(r => r.code === "base-missing");
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].level, "warn");
+  assert.equal(hit[0].layer, "L1");
+  assert.match(hit[0].message, /L1.*torso front.*Base colour/);
+  assert.equal(pieceProject(pic, { base: "#556b2f" }, PURPLE_HIDE).results().filter(r => r.code === "base-missing").length, 0);
+  // With no hide code, clear just means "not covered": no warning.
+  assert.equal(pieceProject(pic, {}, { name: "none", tolerance: 0, others: "keep", codes: [] }).results().filter(r => r.code === "base-missing").length, 0);
+});
+
+test("a picture whose codes hide nearly everything gets the layer-empty warning", () => {
+  const pic = sheetPicture((fx, fy, x, y) => (x === 240 && y >= 80 && y < 90 ? [0, 0, 0, 255] : [178, 0, 255, 255]));
+  const hit = pieceProject(pic, {}, PURPLE_HIDE).results().filter(r => r.code === "layer-empty");
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].level, "warn");
+  assert.match(hit[0].message, /L1.*purple hide/);
+  // The same picture with a plain full-colour fill is not empty.
+  assert.equal(pieceProject(sheetPicture(() => [10, 10, 10, 255])).results().filter(r => r.code === "layer-empty").length, 0);
+});
+
+test("a field of short vertical dashes gets the repeating-pattern note; random noise does not", () => {
+  // 1 px wide dashes 5 px long, one every 4 px across and 8 px down, every second column shifted down by 4.
+  const dashes = sheetPicture((fx, fy) => (fx % 4 === 1 && (fy + (fx % 8 === 1 ? 0 : 4)) % 8 < 5 ? [60, 40, 20, 255] : null));
+  const one = pieceProject(dashes).results().filter(r => r.code === "repeating-pattern");
+  assert.equal(one.length, 1);
+  assert.equal(one[0].level, "info");
+  assert.match(one[0].message, /L1.*repeating pattern/);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const noise = sheetPicture(() => (rnd() < 0.3 ? [60, 40, 20, 255] : null));
+  assert.equal(pieceProject(noise).results().filter(r => r.code === "repeating-pattern").length, 0);
 });
