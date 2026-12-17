@@ -205,27 +205,44 @@
   // maker's "not covered" fill, missing from the sheet. Kept as it is, it is drawn as a flat colour over the cloth below.
   const PART_NAMES = { torso: "torso", rarm: "right arm", larm: "left arm", rleg: "right leg", lleg: "left leg" };
   const FACE_FILL = 0.9;
-  function faceFillCheck(layer, sheet, codes, image, out) {
-    const T = RCG.template;
-    if (!RCG.codes.baseFits(image) || (layer.anchor || "sheet") !== "sheet") return;
-    const isCode = RCG.codes.matcher(codes), d = image.data, found = new Map();
+  // Opaque colours that fill at least FACE_FILL of a face of the sheet's parts, skipping colours `skip` accepts: Map of colour -> faces.
+  function wholeFaceColours(image, sheet, skip) {
+    const T = RCG.template, d = image.data, found = new Map();
     for (const part of T.PARTS[sheet]) for (const [face, [x0, y0, w, h]] of Object.entries(T.RECTS[part])) {
       const tally = new Map();
       for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
         const i = (y * T.W + x) * 4;
-        if (d[i + 3] < 255 || isCode(d[i], d[i + 1], d[i + 2])) continue;
+        if (d[i + 3] < 255 || skip(d[i], d[i + 1], d[i + 2])) continue;
         const key = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
         tally.set(key, (tally.get(key) || 0) + 1);
       }
       for (const [key, n] of tally) if (n >= FACE_FILL * w * h) {
-        if (!found.has(key)) found.set(key, []);
-        found.get(key).push(`${PART_NAMES[part]} ${face}`);
+        const color = "#" + key.toString(16).padStart(6, "0");
+        if (!found.has(color)) found.set(color, []);
+        found.get(color).push(`${PART_NAMES[part]} ${face}`);
       }
     }
-    for (const [key, faces] of found) {
-      const color = "#" + key.toString(16).padStart(6, "0");
+    return found;
+  }
+  function faceFillCheck(layer, sheet, codes, image, out) {
+    if (!RCG.codes.baseFits(image) || (layer.anchor || "sheet") !== "sheet") return;
+    for (const [color, faces] of wholeFaceColours(image, sheet, RCG.codes.matcher(codes))) {
       add(out, "warn", "codes-face-fill",
         `In the picture layer ${layer.id} on the ${sheet} sheet, the colour ${color} matches no code of "${codes.name || layer.codes}" but fills whole faces (${faces.join(", ")}). That is usually the maker's code for "not covered", missing from the sheet. As it is, it is drawn as a flat colour over the cloth below. Add it to the sheet (most likely as hide).`,
+        sheet, layer.id);
+    }
+  }
+
+  // The same for a picture with no code sheet, limited to key-like colours (one channel near 0 and one near 255, such as
+  // #00ffff, #4cff00, #b200ff or #ff006e), so a plain solid garment is not flagged. Colours the layer key-fills are skipped.
+  const keyLike = (r, g, b) => Math.min(r, g, b) <= 0x10 && Math.max(r, g, b) >= 0xef;
+  function uncodedFillCheck(layer, sheet, image, out) {
+    if (layer.codes || layer.hidden || layer.kind !== "image" || !image?.data || !RCG.codes.baseFits(image) || (layer.anchor || "sheet") !== "sheet") return;
+    const filled = new Set((Array.isArray(layer.keyFills) ? layer.keyFills : []).map(k => String(k.color || "").toLowerCase()));
+    const skip = (r, g, b) => !keyLike(r, g, b) || filled.has("#" + ((r << 16) | (g << 8) | b).toString(16).padStart(6, "0"));
+    for (const [color, faces] of wholeFaceColours(image, sheet, skip)) {
+      add(out, "warn", "uncoded-face-fill",
+        `The picture layer ${layer.id} on the ${sheet} sheet has no colour codes, but the flat key colour ${color} fills whole faces (${faces.join(", ")}). That is usually the maker's mark for "not covered", so it is drawn as a flat colour on the body. Give the layer a code sheet that hides ${color} (or a key fill, if it marks an area for your own colour).`,
         sheet, layer.id);
     }
   }
@@ -273,6 +290,7 @@
         else if (!layer.base) add(out, "info", "texture-ignored", `The picture layer ${layer.id} on the ${sheet} sheet has a texture but no base colour. The texture only works under a base colour, so it is ignored.`, sheet, layer.id);
       }
       pieceChecks(layer, sheet, project, images, out);
+      uncodedFillCheck(layer, sheet, images[/^img:(.+)$/.exec(layer.src || "")?.[1]], out);
       if (!layer.hidden && layer.kind === "image" && Array.isArray(layer.keyFills) && RCG.keyFills) keyFillChecks(layer, sheet, project, images, out);
       if (layer.hidden || layer.kind !== "image" || !layer.codes) continue;
       const codes = project.codeSheets?.[layer.codes], image = images[/^img:(.+)$/.exec(layer.src || "")?.[1]];

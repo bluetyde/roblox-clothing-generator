@@ -74,6 +74,31 @@ test("a colour outside the code sheet that fills a whole face is flagged as a mi
   assert.equal(run([red, { color: "#4c453c", to: "hide", opacity: 1 }]).length, 0);
 });
 
+test("a picture with no code sheet whose flat key colour fills whole faces is flagged; a plain solid garment is not", () => {
+  const { W, H, RECTS } = globalThis.RCG.template;
+  // A made-up belt: cyan over every face except a black band across the torso front.
+  const picture = rgb => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (const part of ["torso", "rarm", "larm"]) for (const [x0, y0, w, h] of Object.values(RECTS[part]))
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) data.set([...rgb, 255], (y * W + x) * 4);
+    const [fx, fy, fw] = RECTS.torso.front;
+    for (let y = fy + 100; y < fy + 110; y++) for (let x = fx; x < fx + fw; x++) data.set([0, 0, 0, 255], (y * W + x) * 4);
+    return { width: W, height: H, data };
+  };
+  const run = (rgb, extra = {}) => {
+    const project = P.blank(), pic = picture(rgb), images = { pic };
+    project.images.pic = "data:image/png;base64," + Buffer.from(png.encode(pic.data, W, H, { deflate: deflateSync })).toString("base64");
+    P.addLayer(project, "shirt", { id: "L1", kind: "image", src: "img:pic", anchor: "sheet", ...extra });
+    return checks.run(project, sheetsOf(project, images), images).filter(r => r.code === "uncoded-face-fill");
+  };
+  const hit = run([0, 255, 255]);
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].level, "warn");
+  assert.match(hit[0].message, /L1.*#00ffff.*torso back/);
+  assert.equal(run([0xd8, 0xd4, 0xc8]).length, 0);                                   // an off-white tee: not a key colour
+  assert.equal(run([0, 255, 255], { keyFills: [{ color: "#00ffff", fill: "#556b2f" }] }).length, 0);
+});
+
 // ---- Whole-sheet picture checks (js/piece.js): made-up pictures only ------------------------------------------------
 
 const SQUARES = [[231, 74, 128, 128], [427, 74, 128, 128], [165, 74, 64, 128], [361, 74, 64, 128], [231, 8, 128, 64], [231, 204, 128, 64],
