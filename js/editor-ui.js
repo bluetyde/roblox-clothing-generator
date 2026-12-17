@@ -15,6 +15,7 @@
 
   /** api: { project(), commit(group), update(), say(text), save(blob, name), el, garment(), pictures(), addPicture(file) -> key, composer, hooks, pickOpts(), refresh(), dropPicture(layer), flat, model, redraw() } */
   function create(api) {
+    const baseApi = api;
     const { el } = api, $ = id => document.getElementById(id);
     const state = { tool: "move", selected: null, drag: null, sym: false, pickFor: null };
 
@@ -43,12 +44,12 @@
           b.addEventListener("click", e => { e.stopPropagation(); onClick(); });
           return b;
         };
-        const name = el("button", { type: "button", className: "name", textContent: nameOf(layer), title: "Select. Double-click to rename." }, el("small", { textContent: KIND_NAMES[layer.kind] || layer.kind }));
+        const name = el("button", { type: "button", className: "name", textContent: nameOf(layer) + (layer.link !== undefined ? " [linked]" : ""), title: layer.link !== undefined ? "Linked: shares its colour, texture, opacity, blend and visibility with the other half of the same garment. Select. Double-click to rename." : "Select. Double-click to rename." }, el("small", { textContent: KIND_NAMES[layer.kind] || layer.kind }));
         name.addEventListener("click", () => select(layer));
         name.addEventListener("dblclick", () => { select(layer); $("insp-name")?.focus(); $("insp-name")?.select(); });
         const row = el("li", { className: `layer${layer.id === state.selected ? " selected" : ""}${layer.hidden ? " off" : ""}` },
           name,
-          button(layer.hidden ? "Show" : "Hide", "Hide or show this layer", () => { layer.hidden = !layer.hidden; if (!layer.hidden) delete layer.hidden; api.commit(); renderList(); }, !!layer.hidden),
+          button(layer.hidden ? "Show" : "Hide", "Hide or show this layer", () => { layer.hidden = !layer.hidden; if (!layer.hidden) delete layer.hidden; P.syncLink(api.project(), layer); api.commit(); renderList(); }, !!layer.hidden),
           button(layer.locked ? "Unlock" : "Lock", "A locked layer cannot be edited or removed", () => { layer.locked = !layer.locked; if (!layer.locked) delete layer.locked; api.commit(); render(); }, !!layer.locked),
           button("Up", "Draw this layer above the next one", () => { if (E.reorder(api.project(), sheetName(), layer, 1)) { api.commit(); api.refresh(); } }),
           button("Down", "Draw this layer below the next one", () => { if (E.reorder(api.project(), sheetName(), layer, -1)) { api.commit(); api.refresh(); } }),
@@ -76,6 +77,9 @@
     function renderInspector() {
       const box = $("inspector"), layer = current();
       if (!layer) return box.replaceChildren(el("p", { className: "note", textContent: "Select a layer to change it. Pictures and text can be dragged on the template (with handles) or on the character." }));
+      // Every edit below goes through this commit: a linked layer first copies its shared settings to its other half,
+      // so one history step (and one undo) covers both. Settings that are not shared are not touched.
+      const api = Object.assign(Object.create(baseApi), { commit: g => { if (layer.link !== undefined) P.syncLink(baseApi.project(), layer); baseApi.commit(g); } });
       const form = el("div", { className: "editor" }), locked = !!layer.locked;
       let n = 0;
       const row = (label, control) => {
@@ -179,6 +183,7 @@
       if (layer.kind === "image" && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) baseControls();
       if (layer.kind === "image" && RCG.parttools && (layer.anchor || "sheet") === "sheet" && (sheetName() === "shirt" || sheetName() === "pants")) partControls();
       if (layer.kind === "image" && RCG.keyFills) keyFillControls();
+      if (layer.kind === "image" && (sheetName() === "shirt" || sheetName() === "pants")) linkControls();
       slider("Opacity %", "opacity", 0, 100, () => Math.round((layer.opacity ?? 1) * 100), v => { layer.opacity = v / 100; });
       select2("Blend", P.BLENDS.map(b => [b, b]), layer.blend || "normal", v => { layer.blend = v; });
       // Clip: show only over the cloth below (for wear, dirt and pattern overlays), never on bare skin.
@@ -300,6 +305,23 @@
         const add = el("button", { type: "button", textContent: "Add recolour step", disabled: locked || steps.length >= 8 });
         add.addEventListener("click", () => { (layer.recolour || (layer.recolour = [])).push({ mode: "tint", to: "#556b2f" }); api.commit(); renderInspector(); });
         form.append(el("span"), add);
+      }
+
+      // Same garment as: pair this picture with one on the other sheet (a coat's top and its skirt). The pair then
+      // shares the settings in P.LINKED; choosing one here makes this layer's settings win.
+      function linkControls() {
+        const project = api.project(), other = sheetName() === "shirt" ? "pants" : "shirt";
+        const mates = project.sheets[other].filter(l => l.kind === "image");
+        const mine = P.linkedLayers(project, layer).find(l => mates.includes(l));
+        const pick = row("Same garment as", el("select", {}, el("option", { value: "", textContent: "none" }),
+          ...mates.map(l => el("option", { value: l.id, textContent: `${other}: ${nameOf(l)} (${l.id})` }))));
+        pick.value = mine ? mine.id : "";
+        pick.addEventListener("change", () => {
+          if (layer.link !== undefined) P.unlink(project, layer);
+          const chosen = mates.find(l => l.id === pick.value);
+          if (chosen) P.linkLayers(project, layer, chosen);
+          api.commit(); renderList(); renderInspector();
+        });
       }
 
       // Base colour (js/codes.js applyBase): fills the inside of the template faces under a 585x559 picture.

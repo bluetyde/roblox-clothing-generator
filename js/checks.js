@@ -319,6 +319,76 @@
     }
   }
 
+  // ---- Linked halves (project.link) ----------------------------------------------------------------------
+
+  const LINK_MIN_PIXELS = 200, LINK_MAX_DISTANCE = 24;
+  const linkGroups = project => {
+    const groups = new Map();
+    for (const sheet of ["shirt", "pants"]) for (const layer of project.sheets[sheet] || [])
+      if (layer.kind === "image" && typeof layer.link === "string") (groups.get(layer.link) || groups.set(layer.link, []).get(layer.link)).push({ layer, sheet });
+    return groups;
+  };
+  const median = values => { values.sort((a, b) => a - b); return values[values.length >> 1]; };
+  // The faces a half shows on the body: all of the shirt's, but only the pants legs (the shirt covers the pants torso).
+  // Pixels outside the faces (a maker's background, logo or swatches) never show and are not counted.
+  const shownMasks = {};
+  function shownMask(sheet) {
+    if (shownMasks[sheet]) return shownMasks[sheet];
+    const m = shownMasks[sheet] = new Uint8Array(W * H);
+    for (const part of PARTS[sheet]) if (sheet === "shirt" || part !== "torso")
+      for (const [x, y, w, h] of Object.values(RECTS[part])) for (let j = y; j < y + h; j++) m.fill(1, j * W + x, j * W + x + w);
+    return m;
+  }
+  const hexOf = rgb => "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
+
+  // The median colour, on the finished sheet, of the pixels that this half paints solidly and no later layer
+  // (other than a clip overlay) covers, so wear and dirt over the half count but a jacket drawn on top does not.
+  // Null when there are too few such pixels to say.
+  function halfColour(members, sheet, project, images, sheets) {
+    const finished = unpack(sheet, sheets);
+    if (!finished || !RCG.compose?.create || finished.length !== W * H * 4) return null;
+    composer = composer || RCG.compose.create();
+    const layers = project.sheets[sheet], shown = shownMask(sheet), red = [], green = [], blue = [];
+    for (const { layer } of members) {
+      if (layer.hidden) continue;
+      const own = composer.layerPixels(layer, sheet, project, images || {});
+      if (!own) continue;
+      const cover = new Float32Array(W * H);   // how much the later layers hide each pixel, 0 to 1
+      for (const later of layers.slice(layers.indexOf(layer) + 1)) {
+        if (later.hidden || later.clip === true) continue;
+        const px = composer.layerPixels(later, sheet, project, images || {});
+        if (px) for (let i = 0; i < cover.length; i++) cover[i] = 1 - (1 - cover[i]) * (1 - (px[i * 4 + 3] / 255) * (later.opacity ?? 1));
+      }
+      for (let i = 0; i < cover.length; i++) {
+        if (!shown[i] || own[i * 4 + 3] < 250 || cover[i] * 255 >= 10 || finished.data[i * 4 + 3] < 250) continue;
+        red.push(finished.data[i * 4]); green.push(finished.data[i * 4 + 1]); blue.push(finished.data[i * 4 + 2]);
+      }
+    }
+    return red.length >= LINK_MIN_PIXELS ? [median(red), median(green), median(blue)] : null;
+  }
+
+  function linkChecks(project, images, sheets, out) {
+    for (const [link, members] of linkGroups(project)) {
+      const names = members.map(m => `${m.layer.id} on the ${m.sheet} sheet`);
+      if (members.length === 1) {
+        add(out, "info", "link-alone", `The picture layer ${members[0].layer.id} on the ${members[0].sheet} sheet is linked as "${link}", but no other layer has that link. Its other half may have been deleted. Link it to another picture, or clear the link.`, members[0].sheet, members[0].layer.id);
+        continue;
+      }
+      const first = members[0].layer;
+      const differs = RCG.project.LINKED.filter(k => members.some(m => JSON.stringify(m.layer[k]) !== JSON.stringify(first[k])));
+      if (differs.length) add(out, "warn", "link-differs",
+        `The linked layers ${names.join(" and ")} ("${link}") differ in ${differs.join(", ")}. The halves of one garment should match. Edit one of them in the page to bring them together again, or set the same values in the file.`,
+        members[0].sheet, first.id);
+      const top = members.filter(m => m.sheet === "shirt"), bottom = members.filter(m => m.sheet === "pants");
+      if (!top.some(m => !m.layer.hidden) || !bottom.some(m => !m.layer.hidden)) continue;
+      const a = halfColour(top, "shirt", project, images, sheets), b = halfColour(bottom, "pants", project, images, sheets);
+      if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > LINK_MAX_DISTANCE)
+        add(out, "warn", "link-colour",
+          `The two halves of the linked garment "${link}" come out in different colours on the finished sheets: shirt about ${hexOf(a)}, pants about ${hexOf(b)}. Usual causes are a different base colour or texture, or wear and dirt layers over one half only. Make the halves match.`,
+          "shirt", top[0].layer.id);
+    }
+  }
+
   // ---- Public --------------------------------------------------------------------------------------------
 
   function run(project, sheets, images) {
@@ -330,6 +400,7 @@
     if (project && project.sheets) codeChecks(project, images, out);
     if (project && project.sheets) partToolChecks(project, images, out);
     if (project && project.sheets) recolourChecks(project, images, out);
+    if (project && project.sheets) linkChecks(project, images, sheets, out);
     if (project && project.rig === "r15" && project.sheets) cutRowChecks(project, images, out);
     if (RCG.stylecheck) out.push(...RCG.stylecheck.notes(project, sheets, images));   // style mismatch and seam notes (js/stylecheck.js)
     return out;

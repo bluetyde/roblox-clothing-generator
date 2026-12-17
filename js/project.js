@@ -181,6 +181,7 @@
         if (layer.clip !== undefined && typeof layer.clip !== "boolean") bad(`${at}.clip`, "must be true or false");
         if (layer.name !== undefined && !(typeof layer.name === "string" && layer.name.length <= 60)) bad(`${at}.name`, "must be text of 60 characters or fewer");
         if (layer.sym !== undefined && typeof layer.sym !== "boolean") bad(`${at}.sym`, "must be true or false");
+        if (layer.link !== undefined && layer.kind !== "image") bad(`${at}.link`, "only a picture layer can be linked");
         if (layer.kind === "garment") checkGarment(layer, sheet, at, bad);
         if (layer.kind === "image") checkImage(layer, sheet, at, bad, images);
         if ((layer.kind === "detail" || layer.kind === "shade") && RCG.details) RCG.details.validate(layer, at, bad);
@@ -218,6 +219,8 @@
     for (const k of ["x", "y", "rot"]) if (layer[k] !== undefined && !isNum(layer[k])) bad(`${at}.${k}`, "must be a number");
     if (layer.scale !== undefined && !(isNum(layer.scale) && layer.scale > 0)) bad(`${at}.scale`, "must be a number above 0");
     if (layer.mirror !== undefined && typeof layer.mirror !== "boolean") bad(`${at}.mirror`, "must be true or false");
+    if (layer.link !== undefined && !(typeof layer.link === "string" && layer.link.length >= 1 && layer.link.length <= 40 && /^[A-Za-z0-9 _.-]+$/.test(layer.link)))
+      bad(`${at}.link`, "must be 1 to 40 characters: letters, digits, space, _ . or -");
     if (RCG.parttools) RCG.parttools.validate(layer, sheet, at, bad);
   }
 
@@ -268,6 +271,45 @@
     });
   }
 
+  // ---- Linked halves -------------------------------------------------------------------------------------
+  // A long garment (a duster, a coat) is two pictures: its shirt half and its pants half. Picture layers with the
+  // same `link` are halves of one garment, and share the settings in LINKED so the two halves cannot drift apart.
+  // Codes, key fills, part tools and placement stay with each picture.
+
+  const LINKED = ["base", "texture", "textureBlend", "textureOpacity", "recolour", "opacity", "blend", "hidden"];
+  const allLayers = project => SHEETS.flatMap(sheet => project.sheets[sheet] || []);
+
+  /** The other layers that have the same link as `layer`. */
+  const linkedLayers = (project, layer) => layer.link === undefined ? [] : allLayers(project).filter(l => l !== layer && l.link === layer.link);
+
+  /** Copy every LINKED setting of `layer` to its partners. A setting `layer` does not have is removed from them. */
+  function syncLink(project, layer) {
+    for (const other of linkedLayers(project, layer))
+      for (const key of LINKED) { if (layer[key] === undefined) delete other[key]; else other[key] = copy(layer[key]); }
+  }
+
+  /** Make `a` and `b` halves of one garment: they share a's link (else b's, else a new one) and a's settings. */
+  function linkLayers(project, a, b) {
+    if (a.link === undefined) {
+      if (b.link !== undefined) a.link = b.link;
+      else {
+        const used = new Set(allLayers(project).map(l => l.link));
+        let n = 1;
+        while (used.has(`g${n}`)) n++;
+        a.link = `g${n}`;
+      }
+    }
+    b.link = a.link;
+    syncLink(project, a);
+  }
+
+  /** Take `layer` out of its link. A partner left alone loses the link too. */
+  function unlink(project, layer) {
+    const rest = linkedLayers(project, layer);
+    delete layer.link;
+    if (rest.length === 1) delete rest[0].link;
+  }
+
   // ---- Files and old saves -------------------------------------------------------------------------------
 
   const toJSON = project => JSON.stringify(project, null, 1) + "\n";
@@ -300,6 +342,7 @@
   RCG.project = {
     FORMAT, VERSION, SHEETS, KINDS, BLENDS, FONTS, TOOLS, ProjectError,
     blank, create, validate, migrate, toJSON, fromJSON, clone, fromState,
+    LINKED, linkedLayers, syncLink, linkLayers, unlink,
     newId, wear, setParam, paramsOf, find, garmentLayers, addLayer, levelOf, setLevel, replaceGarments, anchorsOf,
   };
 })(globalThis.RCG || (globalThis.RCG = {}));

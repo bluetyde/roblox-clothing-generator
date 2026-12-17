@@ -163,3 +163,61 @@ test("a field of short vertical dashes gets the repeating-pattern note; random n
   const noise = sheetPicture(() => (rnd() < 0.3 ? [60, 40, 20, 255] : null));
   assert.equal(pieceProject(noise).results().filter(r => r.code === "repeating-pattern").length, 0);
 });
+
+// ---- Linked garment halves -----------------------------------------------------------------------------
+
+const flat = (width, height, rgba) => { const d = new Uint8ClampedArray(width * height * 4); for (let i = 0; i < d.length; i += 4) d.set(rgba, i); return { width, height, data: d }; };
+
+test("link: validate checks the text, and link, sync and unlink move the shared settings", () => {
+  const project = P.blank();
+  project.images.a = "data:image/png;base64,AA==";
+  const top = P.addLayer(project, "shirt", { kind: "image", src: "img:a", base: "#336699", texture: "img:a", hidden: true });
+  const bottom = P.addLayer(project, "pants", { kind: "image", src: "img:a", base: "#ffffff", opacity: 0.5 });
+  P.linkLayers(project, top, bottom);
+  assert.equal(top.link, bottom.link);
+  assert.deepEqual(P.validate(project), []);
+  assert.deepEqual([bottom.base, bottom.texture, bottom.hidden, bottom.opacity], ["#336699", "img:a", true, undefined]);
+  top.base = "#112233"; P.syncLink(project, top);
+  assert.equal(bottom.base, "#112233");
+  bottom.link = "bad/text";
+  assert.equal(P.validate(project).length, 1);
+  bottom.link = top.link;
+  P.unlink(project, bottom);
+  assert.deepEqual([top.link, bottom.link], [undefined, undefined]);
+});
+
+test("link-differs fires when the halves' base colours differ and not when they match", () => {
+  const project = P.blank();
+  project.images.a = "data:image/png;base64,AA==";
+  const top = P.addLayer(project, "shirt", { kind: "image", src: "img:a", base: "#336699", link: "g1" });
+  const bottom = P.addLayer(project, "pants", { kind: "image", src: "img:a", base: "#336699", link: "g1" });
+  const hits = () => checks.run(project, sheetsOf(project), {}).filter(r => r.code === "link-differs");
+  assert.equal(hits().length, 0);
+  bottom.base = "#996633";
+  assert.equal(hits().length, 1);
+  assert.match(hits()[0].message, /base/);
+});
+
+test("link-colour fires when wear darkens only the pants half, not when it covers both", () => {
+  const project = P.blank();
+  project.shading = false;
+  project.images = { cloth: "data:image/png;base64,AA==", wear: "data:image/png;base64,AA==" };
+  const images = { cloth: flat(585, 559, [200, 120, 40, 255]), wear: flat(585, 559, [0, 0, 0, 160]) };
+  P.addLayer(project, "shirt", { kind: "image", src: "img:cloth", link: "g1" });
+  P.addLayer(project, "pants", { kind: "image", src: "img:cloth", link: "g1" });
+  const wearPants = P.addLayer(project, "pants", { kind: "image", src: "img:wear", clip: true });
+  const hits = () => checks.run(project, sheetsOf(project, images), images).filter(r => r.code === "link-colour");
+  assert.equal(hits().length, 1);
+  assert.match(hits()[0].message, /shirt about #c87828, pants about #/);
+  P.addLayer(project, "shirt", { kind: "image", src: "img:wear", clip: true });
+  assert.equal(hits().length, 0);
+  assert.ok(wearPants);
+  // A maker's dark background outside the faces never shows on the body, so it must not count.
+  const bg = flat(585, 559, [20, 20, 20, 255]);
+  for (const part of ["torso", "rleg", "lleg"]) for (const [x, y, w, h] of Object.values(globalThis.RCG.template.RECTS[part]))
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) bg.data.set([200, 120, 40, 255], (j * 585 + i) * 4);
+  project.images.clothbg = "data:image/png;base64,AA==";
+  images.clothbg = bg;
+  project.sheets.pants.find(l => l.link === "g1").src = "img:clothbg";
+  assert.equal(hits().length, 0);
+});

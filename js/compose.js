@@ -446,7 +446,7 @@
         const text = layer.kind === "text", source = text ? textBitmap(layer) : images?.[/^img:(.+)$/.exec(layer.src || "")?.[1]];
         if (!source) return null;
         const { image, sig } = text ? { image: source, sig: "" } : codedImage(layer, source, project, sheet, images);
-        const { id, hidden, opacity, blend, name, locked, ...shape } = layer;
+        const { id, hidden, opacity, blend, name, locked, link, ...shape } = layer;
         key = JSON.stringify([shape, text ? 0 : imageId(image), geom.scale, sig]);
         make = () => {
           const parts = variants(layer).map(v => paintBitmap(v, image, text ? image.k : imageK(v, image), geom));
