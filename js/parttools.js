@@ -17,6 +17,8 @@
 //   trim:  [{ part, from, to, faces? }]  clears the band from..to (fractions of the side height, 0 at the top) of the
 //          part's side faces (all four by default).
 // They run in that order: limbs, then shift, then trim.
+// Pixels a part tool cleared and that are still clear at the end are listed in the result's `cleared` (one byte per
+// pixel, only present when there are some). Under a base colour (codes.applyBase) they stay clear instead of being filled.
 (function (RCG) {
   "use strict";
   const { W, H, RECTS, PARTS } = RCG.template;
@@ -50,12 +52,12 @@
       dst[d + 3] = o * 255;
     }
   }
-  function clearFace(data, rect) {
+  function clearFace(data, rect, cl) {
     const [x, y, w, h] = rect;
-    for (let j = 0; j < h; j++) data.fill(0, ((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4);
+    for (let j = 0; j < h; j++) { data.fill(0, ((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4); cl.fill(1, (y + j) * W + x, (y + j) * W + x + w); }
   }
 
-  function limb(data, { from, to, mode }) {
+  function limb(data, { from, to, mode }, cl) {
     const before = data.slice();
     if (mode === "swap") {
       for (const face of FACES) {
@@ -64,37 +66,40 @@
       }
       return;
     }
-    if (mode === "move") for (const face of FACES) clearFace(data, RECTS[from][face]);
+    if (mode === "move") for (const face of FACES) clearFace(data, RECTS[from][face], cl);
     for (const face of FACES) mirrorFace(data, before, RECTS[from][face], RECTS[to][MIRROR_FACE[face]], false);
   }
 
-  function shift(data, part, rows) {
+  function shift(data, part, rows, cl) {
     for (const face of SIDES) {
       const [x, y, w, h] = RECTS[part][face];
-      const copy = new Uint8ClampedArray(w * h * 4);
-      for (let j = 0; j < h; j++) copy.set(data.subarray(((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4), j * w * 4);
+      const copy = new Uint8ClampedArray(w * h * 4), flags = new Uint8Array(w * h);
+      for (let j = 0; j < h; j++) { copy.set(data.subarray(((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4), j * w * 4); flags.set(cl.subarray((y + j) * W + x, (y + j) * W + x + w), j * w); }
       for (let j = 0; j < h; j++) {
         const o = ((y + j) * W + x) * 4, from = j - rows;
-        if (from < 0 || from >= h) data.fill(0, o, o + w * 4);
-        else data.set(copy.subarray(from * w * 4, (from + 1) * w * 4), o);
+        if (from < 0 || from >= h) { data.fill(0, o, o + w * 4); cl.fill(1, (y + j) * W + x, (y + j) * W + x + w); }
+        else { data.set(copy.subarray(from * w * 4, (from + 1) * w * 4), o); cl.set(flags.subarray(from * w, (from + 1) * w), (y + j) * W + x); }
       }
     }
   }
 
-  function trim(data, { part, from, to, faces }) {
+  function trim(data, { part, from, to, faces }, cl) {
     for (const face of faces || SIDES) {
       const [x, y, w, h] = RECTS[part][face];
-      for (let j = Math.round(from * h); j < Math.round(to * h); j++) data.fill(0, ((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4);
+      for (let j = Math.round(from * h); j < Math.round(to * h); j++) { data.fill(0, ((y + j) * W + x) * 4, ((y + j) * W + x + w) * 4); cl.fill(1, (y + j) * W + x, (y + j) * W + x + w); }
     }
   }
 
   function apply(image, spec) {
     if (!fits(image) || !active(spec)) return image;
     const data = new Uint8ClampedArray(image.data);
-    for (const l of spec.limbs || []) limb(data, l);
-    for (const [part, rows] of Object.entries(spec.shift || {})) if (rows) shift(data, part, rows);
-    for (const t of spec.trim || []) trim(data, t);
-    return { width: W, height: H, data };
+    const cl = new Uint8Array(W * H);
+    for (const l of spec.limbs || []) limb(data, l, cl);
+    for (const [part, rows] of Object.entries(spec.shift || {})) if (rows) shift(data, part, rows, cl);
+    for (const t of spec.trim || []) trim(data, t, cl);
+    let any = false;
+    for (let p = 0; p < cl.length; p++) { if (cl[p] && data[p * 4 + 3]) cl[p] = 0; else if (cl[p]) any = true; }   // drawn again later: not cleared
+    return any ? { width: W, height: H, data, cleared: cl } : { width: W, height: H, data };
   }
 
   function validate(layer, sheet, at, bad) {

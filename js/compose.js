@@ -418,6 +418,7 @@
       const filled = kf ? RCG.keyFills.apply(recoloured, kf) : null;
       hit = sheet && RCG.codes ? RCG.codes.apply(filled ? filled.image : recoloured, sheet, hidden) : filled ? filled.image : recoloured;
       if (filled) RCG.keyFills.keep(hit, filled.image, filled.fixed, hidden);
+      if (hidden && image.cleared) for (let p = 0; p < hidden.length; p++) if (image.cleared[p]) hidden[p] = 1;   // part tools cleared these: they stay clear under the base
       if (base) hit = RCG.codes.applyBase(hit, base, RCG.codes.faceMask(sheetName), hidden, texture);
       if (mapped.size >= 24) mapped.delete(mapped.keys().next().value);
       mapped.set(id, hit);

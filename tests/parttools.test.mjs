@@ -84,3 +84,22 @@ test("in a layer: parts move before the base fills, and a part tool moved into R
   layer.shift = { larm: 10 };
   assert.equal(checks.run(project, compose.create().render(project, images), images).filter(r => r.code === "parttools-hidden-rows").length, 0);
 });
+
+test("under a base colour, pixels the part tools cleared stay clear; other clear pixels still get the base", () => {
+  const project = P.blank();
+  project.images.a = "data:image/png;base64,AA==";
+  // Opaque red on the whole left arm; the right arm and the legs are plain clear.
+  const art = picture((d, o, x, y) => {
+    const inArm = ["front", "back", "right", "left", "top", "bottom"].some(f => { const [rx, ry, w, h] = RECTS.larm[f]; return x >= rx && x < rx + w && y >= ry && y < ry + h; });
+    if (inArm) d.set([200, 0, 0, 255], o);
+  });
+  P.addLayer(project, "shirt", { kind: "image", src: "img:a", anchor: "sheet", x: 0.5, y: 0.5, scale: 1, base: "#336699",
+    limbs: [{ from: "larm", to: "rarm", mode: "move" }], trim: [{ part: "torso", from: 0, to: 0.5, faces: ["front"] }] });
+  const sheets = compose.create().render(project, { a: art });
+  const at = (x, y) => Array.from(sheets.shirt.subarray((y * W + x) * 4, (y * W + x) * 4 + 4));
+  const [ax, ay] = RECTS.larm.front, [rx, ry] = RECTS.rarm.front, [lx, ly] = RECTS.torso.back, [tx, ty] = RECTS.torso.front;
+  assert.deepEqual(at(ax + 5, ay + 5), [0, 0, 0, 0], "the moved-away arm stays clear");
+  assert.deepEqual(at(rx + 5, ry + 5), [200, 0, 0, 255], "the target arm shows the moved picture");
+  assert.deepEqual(at(tx + 5, ty + 5), [0, 0, 0, 0], "the trimmed band stays clear");
+  assert.deepEqual(at(lx + 20, ly + 20), [0x33, 0x66, 0x99, 255], "clear pixels no part tool touched still get the base");
+});
