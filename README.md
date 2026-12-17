@@ -9,7 +9,7 @@ Pick garments, colour them, see them on a block character, and download the PNGs
 - **Built-in garments** for shirts (tees, shirts, sweaters, hoodie, jackets, graphics, accessories) and pants (bottoms, shoes, socks, accessories). All are drawn by code, so every one takes any colour, and most take a pattern (stripes, plaid, camo and more).
 - **Your own images.** A 585×559 PNG becomes a full layer. Any other image is placed on the torso as a logo. Images are not uploaded anywhere and are gone on reload.
 - **Preview** on a block character you can turn, or on the flat template with face outlines.
-- **Downloads:** shirt PNG, pants PNG, a 512×512 T-shirt image (front graphics and logos), and a .zip of separate layers.
+- **Downloads:** shirt PNG, pants PNG, a 512×512 T-shirt image (front graphics and logos), a spinning turntable (WebP), one 1024x512 PNG of eight views (front, sides, back and four 3/4 views from above, the same picture as `rcg.mjs render --views`), and a .zip of separate layers.
 - **Random outfit**, and the last outfit is remembered in the browser.
 
 ## Limits
@@ -28,6 +28,8 @@ Pick garments, colour them, see them on a block character, and download the PNGs
 | `js/outfit.js` | What is worn, drawing order, saving and random outfits. |
 | `js/preview.js` | The block character. |
 | `js/zip.js` | The layers .zip. |
+| `js/views.js` | The eight-view picture (`views.png`), made the same way by the page and the command-line tool. |
+| `js/font.js` | The small pixel font for the view labels. |
 | `js/codes.js` | Colour code sheets: replace a picture's code colours with overlays. |
 | `js/recolour.js` | Recolour a finished picture (hue shift or tint) and keep its shading and outlines. |
 | `js/stylecheck.js` | Export-check notes: pieces drawn in different styles, and lines that stop at a seam of the body. |

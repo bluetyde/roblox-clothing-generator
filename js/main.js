@@ -503,12 +503,23 @@
     } finally { button.disabled = false; }
   }
 
+  // The same eight-view picture as `rcg.mjs render --views`: 256 px per view, 3/4 views looking down 30 degrees.
+  async function downloadViews() {
+    render();
+    const size = 256;
+    const frames = RCG.raster.views({ rig: RCG.rigs[ui.rig], sheets: sheetsForRaster(), skin: project.skin, background: [223, 227, 232, 255], width: size, height: size });
+    const v = RCG.views.sheet(frames, size);
+    saveBlob(await pngBlob(canvasOf(v.data, v.width, v.height)), "views.png");
+    say(`Saved views.png (${v.width}x${v.height}, ${ui.rig.toUpperCase()}).`);
+  }
+
   const guard = action => () => action().catch(e => say(e.message));
   $("dl-shirt").addEventListener("click", guard(() => downloadGarment("shirt")));
   $("dl-pants").addEventListener("click", guard(() => downloadGarment("pants")));
   $("dl-tshirt").addEventListener("click", guard(downloadTshirt));
   $("dl-layers").addEventListener("click", guard(downloadLayers));
   $("dl-turntable").addEventListener("click", guard(downloadTurntable));
+  $("dl-views").addEventListener("click", guard(downloadViews));
 
   // The project file: everything, pictures included.
   $("save-project").addEventListener("click", () => {

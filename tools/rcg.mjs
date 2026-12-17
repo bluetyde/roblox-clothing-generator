@@ -6,9 +6,8 @@
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { deflateSync, inflateSync, inflateRawSync, gunzipSync } from "node:zlib";
 import { join, resolve, basename } from "node:path";
-import { drawText } from "./font.mjs";
 
-for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "stylecheck", "piece", "checks", "rigs", "raster", "zip", "png", "webp", "pdn"])
+for (const file of ["template", "fabric", "details", "items", "outfit", "codes", "parttools", "recolour", "keyfills", "project", "compose", "stylecheck", "piece", "checks", "rigs", "font", "raster", "views", "zip", "png", "webp", "pdn"])
   await import(new URL(`../js/${file}.js`, import.meta.url));
 const RCG = globalThis.RCG;
 const { project: P, compose, checks, raster, rigs, png, webp, items, outfit: O, template, codes, pdn } = RCG;
@@ -137,24 +136,6 @@ function numberFlag(flags, name, fallback, { min, max, integer }) {
 
 const writePng = (path, rgba, w, h) => writeFileSync(path, png.encode(rgba, w, h, { deflate: deflateSync }));
 
-const LABEL_FILL = [20, 22, 28];
-
-function viewsSheet(frames, size, bg) {
-  const cols = 4, rows = 2, W = cols * size, H = rows * size;
-  const data = new Uint8ClampedArray(W * H * 4);
-  frames.forEach(({ name, frame }, i) => {
-    const cx = (i % cols) * size, cy = Math.floor(i / cols) * size;
-    for (let y = 0; y < size; y++) data.set(frame.data.subarray(y * size * 4, (y + 1) * size * 4), ((cy + y) * W + cx) * 4);
-    const scale = Math.max(2, Math.round(size / 128)), pad = scale * 3;
-    drawText(data, W, H, name, cx + pad, cy + size - pad - 7 * scale, scale, LABEL_FILL);
-  });
-  // Thin cell borders so the grid reads when the background is clear.
-  const line = [150, 155, 165, 255];
-  for (let i = 1; i < cols; i++) for (let y = 0; y < H; y++) data.set(line, (y * W + i * size) * 4);
-  for (let j = 1; j < rows; j++) for (let x = 0; x < W; x++) data.set(line, (j * size * W + x) * 4);
-  return { data, width: W, height: H };
-}
-
 function render(file, flags) {
   if (!flags.out) throw new Fail(`render needs --out <dir>\n${USAGE}`, 2);
   const rigName = flags.rig ?? "r15";
@@ -195,7 +176,7 @@ function render(file, flags) {
     const frames = pitchGiven
       ? raster.VIEWS.map(([name, yaw, p]) => ({ name, frame: raster.render({ ...opts, yaw, pitch: p ? (pitch * Math.PI) / 180 : 0 }) }))
       : raster.views(opts);
-    const v = viewsSheet(frames, size, bg);
+    const v = RCG.views.sheet(frames, size);
     save("views.png", p => writePng(p, v.data, v.width, v.height));
   }
 
