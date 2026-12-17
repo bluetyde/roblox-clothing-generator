@@ -402,11 +402,14 @@
       && (sheetName === "shirt" || sheetName === "pants") && RCG.codes.baseFits(image) ? layer.base.toLowerCase() : "";
     const kf = RCG.keyFills && RCG.keyFills.prepare(layer, images, sheet?.tolerance, imageId);
     const rec = RCG.recolour && Array.isArray(layer.recolour) && layer.recolour.length ? layer.recolour : null;
+    // A whole-sheet picture's tint counts only the template faces, so a maker's background outside them does not change it.
+    const faces = rec && RCG.codes && (layer.anchor || "sheet") === "sheet" && (sheetName === "shirt" || sheetName === "pants") && RCG.codes.baseFits(image)
+      ? RCG.codes.faceMask(sheetName) : null;
     if ((!sheet || !RCG.codes) && !base && !kf && !rec) return { image, sig: "" };
     const texKey = base && typeof layer.texture === "string" ? /^img:(.+)$/.exec(layer.texture)?.[1] : "", texImage = texKey && images?.[texKey];
     const texture = texImage && RCG.codes.TEXTURE_BLENDS ? { image: texImage, blend: RCG.codes.TEXTURE_BLENDS.includes(layer.textureBlend) ? layer.textureBlend : "multiply",
       opacity: typeof layer.textureOpacity === "number" && layer.textureOpacity >= 0 && layer.textureOpacity <= 1 ? layer.textureOpacity : 1 } : null;
-    const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (rec ? `|recolour ${RCG.recolour.signature(rec)}` : "") + (base ? `|base ${base} ${sheetName}` : "")
+    const sig = (sheet && RCG.codes ? RCG.codes.signature(sheet) : "") + (rec ? `|recolour ${RCG.recolour.signature(rec)}${faces ? " faces" : ""}` : "") + (base ? `|base ${base} ${sheetName}` : "")
       + (texture ? `|texture ${imageId(texture.image)} ${texture.blend} ${texture.opacity}` : "") + (kf ? kf.sig : ""), id = `${imageId(image)}|${sig}`;
     let hit = mapped.get(id);
     if (!hit) {
@@ -414,7 +417,7 @@
       // Stage 2, recolour: code colours and key-fill colours stay as they are, so the later stages still find them.
       const codeHit = rec && sheet && RCG.codes ? RCG.codes.matcher(sheet) : null, keyHit = rec && kf ? RCG.keyFills.matcher(kf) : null;
       const keepColour = codeHit && keyHit ? (r, g, b) => codeHit(r, g, b) || keyHit(r, g, b) : codeHit || keyHit;
-      const recoloured = rec ? RCG.recolour.apply(image, rec, keepColour) : image;
+      const recoloured = rec ? RCG.recolour.apply(image, rec, keepColour, faces) : image;
       // Stage 3, key fills: before the code sheet, and they win over it.
       const filled = kf ? RCG.keyFills.apply(recoloured, kf) : null;
       hit = sheet && RCG.codes ? RCG.codes.apply(filled ? filled.image : recoloured, sheet, hidden) : filled ? filled.image : recoloured;

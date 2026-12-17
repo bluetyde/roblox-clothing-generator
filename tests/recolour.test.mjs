@@ -66,6 +66,21 @@ test("no recolour gives the same picture; compose draws it before the code sheet
   assert.deepEqual(at(red, 11), [255, 255, 255, 255], "the code colour still turns white");
 });
 
+test("a whole-sheet tint counts only the template faces: a maker's background outside them does not move it", () => {
+  // Faces tan at lightness 0.4; everything outside them a darker tan at 0.2 (more pixels than the faces). Tint to a blue
+  // at lightness 0.6: the faces' median (0.4) must land on 0.6. Counting the outside too would put the faces at 0.7.
+  const W = 585, H = 559, faces = codes.faceMask("pants"), data = new Uint8ClampedArray(W * H * 4);
+  for (let p = 0; p < W * H; p++) data.set(faces[p] ? [153, 102, 51, 255] : [76, 51, 26, 255], p * 4);
+  const project = P.blank();
+  project.images = { a: "data:image/png;base64,AA==" };
+  P.addLayer(project, "pants", { kind: "image", src: "img:a", anchor: "sheet", recolour: [{ mode: "tint", to: "#5c85d6" }] });
+  assert.deepEqual(P.validate(project), []);
+  const out = compose.create().render(project, { a: { width: W, height: H, data } }).pants;
+  const at = (x, y) => [...out.subarray((y * W + x) * 4, (y * W + x) * 4 + 4)];
+  assert.ok(Math.abs(light(at(295, 138)) - 0.6) < 0.01, `face lightness ${light(at(295, 138))} should be 0.6`);
+  assert.ok(Math.abs(hue(at(10, 10)) - 220) < 3, "the outside is still tinted");
+});
+
 test("validate names the field; check warns when a select matches nothing", () => {
   const project = P.blank();
   project.images = { a: "data:image/png;base64,AA==" };

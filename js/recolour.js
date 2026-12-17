@@ -19,8 +19,11 @@
 //   darker stays darker. The piece below the median runs from keepDark (which stays fixed) so the steps just above an
 //   outline stay just above it.
 // Alpha is never changed. A pixel that one of the layer's code colours matches is left alone, so codes still work.
+// counts (optional, one byte per pixel): only pixels marked 1 count toward a tint's median, so what a maker painted
+//   outside the template faces does not change how the clothing tints. Every candidate is still recoloured. When no
+//   marked pixel is a candidate, all candidates count.
 //
-//   RCG.recolour.apply(image, entries, isCode?)   -> a new { width, height, data }, or `image` itself when nothing applies
+//   RCG.recolour.apply(image, entries, isCode?, counts?) -> a new { width, height, data }, or `image` itself when nothing applies
 //   RCG.recolour.signature(entries)               -> text that changes when the result changes
 //   RCG.recolour.selectCount(image, entry)        -> how many visible pixels the entry's `select` matches
 //   RCG.recolour.validate(project, bad)           -> calls bad(path, message) for each problem
@@ -103,8 +106,8 @@
 
   const BINS = 4096;
 
-  // One entry over the pixel data `src` (not changed); returns the new data.
-  function step(src, c, isCode) {
+  // One entry over the pixel data `src` (not changed); returns the new data. `counts`: see apply.
+  function step(src, c, isCode, counts) {
     const out = new Uint8ClampedArray(src);
     // The lightness of a pixel this entry may change, or -1.
     const candLight = memo(key => {
@@ -115,14 +118,18 @@
     if (c.tint) {
       const weight = new Float64Array(BINS), lsum = new Float64Array(BINS);
       let total = 0;
-      for (let i = 0; i < src.length; i += 4) {
-        const a = src[i + 3];
-        if (!a) continue;
-        const l = candLight((src[i] << 16) | (src[i + 1] << 8) | src[i + 2]);
-        if (l < 0) continue;
-        const bin = Math.min(BINS - 1, (l * BINS) | 0);
-        weight[bin] += a; lsum[bin] += a * l; total += a;
-      }
+      const histogram = only => {
+        for (let i = 0; i < src.length; i += 4) {
+          const a = src[i + 3];
+          if (!a || (only && !only[i >> 2])) continue;
+          const l = candLight((src[i] << 16) | (src[i + 1] << 8) | src[i + 2]);
+          if (l < 0) continue;
+          const bin = Math.min(BINS - 1, (l * BINS) | 0);
+          weight[bin] += a; lsum[bin] += a * l; total += a;
+        }
+      };
+      histogram(counts && counts.length * 4 === src.length ? counts : null);
+      if (!total && counts) histogram(null);
       if (!total) return out;
       let acc = 0, bin = 0;
       for (; bin < BINS; bin++) { acc += weight[bin]; if (acc * 2 >= total) break; }
@@ -150,12 +157,13 @@
     return out;
   }
 
-  /** A new picture with every entry applied in order; `image` itself when there is nothing to apply. `isCode(r, g, b)` marks code colours to leave alone. */
-  function apply(image, entries, isCode = null) {
+  /** A new picture with every entry applied in order; `image` itself when there is nothing to apply. `isCode(r, g, b)` marks code colours to leave alone;
+   *  `counts` (1 per pixel) marks the pixels a tint's median counts, such as the template faces. */
+  function apply(image, entries, isCode = null, counts = null) {
     const list = (Array.isArray(entries) ? entries : []).map(compile).filter(Boolean);
     if (!list.length) return image;
     let data = image.data;
-    for (const c of list) data = step(data, c, isCode);
+    for (const c of list) data = step(data, c, isCode, counts);
     return { width: image.width, height: image.height, data };
   }
 
