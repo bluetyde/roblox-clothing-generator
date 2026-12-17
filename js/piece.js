@@ -18,6 +18,10 @@
 //                 coverage is the share of 16 px blocks with any drawing; dx, dy and rhythm are the best repeat distance
 //                 of the drawn/clear mask and how far its correlation climbs back after the dip (information only)
 // `opts.limits` overrides LIMITS (for tests and tuning).
+//
+//   RCG.piece.keyRows(image) -> [{ box: [x, y, w, h], swatches, inFaces }]: rows of small solid squares of different colours
+//   (a maker's colour key drawn on the sheet). inFaces = pixels of the row's box that lie inside the template's squares.
+//   More than LIMITS.keyMaxRows rows is a pattern of squares (pixel art), not a key: then none.
 (function (RCG) {
   "use strict";
 
@@ -32,6 +36,16 @@
     minLag: 2,          // the shortest: 1 px lags only measure smoothness
     periodStrength: 0.5,// share of drawn pixels in 1 px strokes at which a picture is a dash or line field (dirt and cloth sit under 0.2)
     periodCoverage: 0.6,// share of 16 px blocks with drawing for the pattern to count as "over the garment"
+    keySide: [6, 24],   // key swatch: both sides in this range, in px
+    keyRatio: [0.75, 1.33],// width / height of a swatch
+    keyFill: 0.9,       // share of its bounding box a swatch of one exact colour must fill
+    keyMin: 4,          // least swatches in a row
+    keyColours: 4,      // least different colours in a row
+    keySizeSpread: 3,   // sides of the swatches in a row differ by at most this
+    keyTopSpread: 3,    // top edges in a row differ by at most this
+    keyGapSpread: 4,    // gaps between neighbours differ by at most this
+    keyGapMax: 2,       // a gap is at most this many times the swatch side
+    keyMaxRows: 4,      // more rows than this on the sheet is a pattern of squares (pixel art), not a maker's key
     periodMinShare: 0.02,// least visible share for a pattern test: a few marks cannot make a field
   };
 
@@ -199,5 +213,71 @@
     return m;
   }
 
-  RCG.piece = { measure, LIMITS, FACES: faces };
+  // Rows of colour swatches (a maker's colour key). One labelling pass over the picture for components of one exact colour.
+  function keyRows(image, opts = {}) {
+    const L = { ...LIMITS, ...(opts.limits || {}) };
+    if (!image || !image.width || !image.height) return [];
+    const src = rgba(image);
+    if (!src) return [];
+    const w = image.width, h = image.height, seen = new Uint8Array(w * h), stack = new Int32Array(w * h), cands = [];
+    for (let s = 0; s < w * h; s++) {
+      if (seen[s]) continue;
+      const i0 = s * 4;
+      if (!src[i0 + 3]) { seen[s] = 1; continue; }
+      const r = src[i0], g = src[i0 + 1], b = src[i0 + 2];
+      let sp = 0, n = 0, x0 = w, y0 = h, x1 = -1, y1 = -1;
+      seen[s] = 1; stack[sp++] = s;
+      while (sp) {
+        const p = stack[--sp], x = p % w, y = (p - x) / w;
+        n++;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let k = 0; k < 4; k++) {
+          const q = k === 0 ? (x > 0 ? p - 1 : -1) : k === 1 ? (x < w - 1 ? p + 1 : -1) : k === 2 ? (y > 0 ? p - w : -1) : (y < h - 1 ? p + w : -1);
+          if (q < 0 || seen[q]) continue;
+          const i = q * 4;
+          if (src[i + 3] && src[i] === r && src[i + 1] === g && src[i + 2] === b) { seen[q] = 1; stack[sp++] = q; }
+        }
+      }
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      if (bw < L.keySide[0] || bw > L.keySide[1] || bh < L.keySide[0] || bh > L.keySide[1]) continue;
+      const ratio = bw / bh;
+      if (ratio < L.keyRatio[0] || ratio > L.keyRatio[1] || n < L.keyFill * bw * bh) continue;
+      cands.push({ x: x0, y: y0, w: bw, h: bh, color: (r << 16) | (g << 8) | b });
+    }
+    // Group by top edge, then sweep each group left to right for evenly spaced runs.
+    cands.sort((p, q) => p.y - q.y || p.x - q.x);
+    const rows = [], list = faces(), used = new Set();
+    for (let a = 0; a < cands.length; a++) {
+      if (used.has(a)) continue;
+      const top = cands[a].y, group = [];
+      for (let b = a; b < cands.length && cands[b].y - top <= L.keyTopSpread; b++) if (!used.has(b)) group.push(b);
+      group.sort((p, q) => cands[p].x - cands[q].x);
+      for (let i = 0; i < group.length;) {
+        const run = [group[i]];
+        let minW = cands[group[i]].w, maxW = minW, minH = cands[group[i]].h, maxH = minH, minGap = Infinity, maxGap = -Infinity;
+        for (let j = i + 1; j < group.length; j++) {
+          const c = cands[group[j]], prev = cands[run[run.length - 1]], gap = c.x - (prev.x + prev.w);
+          const nMinW = Math.min(minW, c.w), nMaxW = Math.max(maxW, c.w), nMinH = Math.min(minH, c.h), nMaxH = Math.max(maxH, c.h);
+          const nMinGap = Math.min(minGap, gap), nMaxGap = Math.max(maxGap, gap);
+          if (gap < 0 || nMaxW - nMinW > L.keySizeSpread || nMaxH - nMinH > L.keySizeSpread || nMaxGap - nMinGap > L.keyGapSpread || gap > L.keyGapMax * Math.max(nMaxW, nMaxH)) break;
+          run.push(group[j]); minW = nMinW; maxW = nMaxW; minH = nMinH; maxH = nMaxH; minGap = nMinGap; maxGap = nMaxGap;
+        }
+        if (run.length >= L.keyMin && new Set(run.map(k => cands[k].color)).size >= L.keyColours) {
+          let bx0 = w, by0 = h, bx1 = 0, by1 = 0;
+          for (const k of run) { const c = cands[k]; used.add(k); bx0 = Math.min(bx0, c.x); by0 = Math.min(by0, c.y); bx1 = Math.max(bx1, c.x + c.w); by1 = Math.max(by1, c.y + c.h); }
+          let inFaces = 0;
+          for (const f of list) {
+            const [fx, fy, fw, fh] = f.rect;
+            const ox = Math.min(bx1, fx + fw) - Math.max(bx0, fx), oy = Math.min(by1, fy + fh) - Math.max(by0, fy);
+            if (ox > 0 && oy > 0) inFaces += ox * oy;
+          }
+          rows.push({ box: [bx0, by0, bx1 - bx0, by1 - by0], swatches: run.length, inFaces });
+          i += run.length;
+        } else i++;
+      }
+    }
+    return rows.length > L.keyMaxRows ? [] : rows;
+  }
+
+  RCG.piece = { measure, keyRows, LIMITS, FACES: faces };
 })(globalThis.RCG || (globalThis.RCG = {}));

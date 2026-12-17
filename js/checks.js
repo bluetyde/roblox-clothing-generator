@@ -256,6 +256,13 @@
     if (!image?.data || !RCG.codes.baseFits(image)) return;
     const PT = RCG.parttools;
     if (PT && PT.active(layer) && PT.fits(image)) image = PT.apply(image, layer);
+    for (const row of RCG.piece.keyRows(image)) {
+      if (!row.inFaces) continue;
+      const [x, y, w, h] = row.box;
+      add(out, "warn", "maker-key",
+        `The picture layer ${layer.id} on the ${sheet} sheet has a row of ${row.swatches} colour swatches inside the template squares at x ${x}-${x + w}, y ${y}-${y + h}, most likely the maker's colour key. It will show on the body as a row of blocks. Trim those rows with the part tools, or use another picture.`,
+        sheet, layer.id);
+    }
     const codes = layer.codes ? project.codeSheets?.[layer.codes] || null : null, m = RCG.piece.measure(image, codes), L = RCG.piece.LIMITS;
     const sheetName = codes ? `"${codes.name || layer.codes}"` : "";
     const keyed = Array.isArray(layer.keyFills) && layer.keyFills.length > 0;   // key fills change which pixels the codes hide: not measured here
@@ -273,6 +280,49 @@
       add(out, "info", "repeating-pattern",
         `The picture layer ${layer.id} on the ${sheet} sheet is a regular repeating pattern of thin marks over most of the garment. That reads as a printed camo and may look odd; a dirt or wear overlay looks better with uneven, cloudy marks.`,
         sheet, layer.id);
+  }
+
+  // Bright colours no code matches, inside the template squares: either key-like themselves or within 8 of a key-like code
+  // colour of the sheet (a near miss such as #bbff00 for #b6ff00). They are drawn raw on the body, so this is a warning.
+  const NEAR = 8, BRIGHT_MIN = 40;
+  const rgbOf = c => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+  function codeMeaning(code) {
+    const to = String(code.to || "keep").toLowerCase(), pct = Math.round((typeof code.opacity === "number" ? code.opacity : 1) * 100);
+    if (to === "hide") return "hides the pixel";
+    if (to === "keep") return "leaves the pixel as it is";
+    return `draws ${to} at ${pct}%`;
+  }
+  function brightUnmappedCheck(layer, sheet, codes, image, out) {
+    if (!RCG.codes.baseFits(image) || (layer.anchor || "sheet") !== "sheet") return;
+    const isCode = RCG.codes.matcher(codes), T = RCG.template, d = image.data, tally = new Map();
+    const keyCodes = (codes.codes || []).filter(c => typeof c?.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color) && keyLike(...rgbOf(c.color)));
+    for (const part of T.PARTS[sheet]) for (const [x0, y0, w, h] of Object.values(T.RECTS[part])) {
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+        const i = (y * T.W + x) * 4;
+        if (!d[i + 3] || isCode(d[i], d[i + 1], d[i + 2])) continue;
+        const key = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+        tally.set(key, (tally.get(key) || 0) + 1);
+      }
+    }
+    const hits = [];
+    for (const [key, n] of tally) {
+      const rgb = [key >> 16, (key >> 8) & 255, key & 255];
+      let near = null, best = Infinity;
+      for (const c of keyCodes) {
+        const dist = Math.max(...rgbOf(c.color).map((v, k) => Math.abs(v - rgb[k])));
+        if (dist <= NEAR && dist < best) { best = dist; near = c; }
+      }
+      if (near || keyLike(...rgb)) hits.push({ color: "#" + key.toString(16).padStart(6, "0"), n, near, dist: best });
+    }
+    const total = hits.reduce((s, h) => s + h.n, 0);
+    if (total < BRIGHT_MIN) return;
+    hits.sort((p, q) => q.n - p.n || (p.color < q.color ? -1 : 1));
+    const parts = hits.slice(0, 4).map(h => h.near
+      ? `${h.color} (${label(h.n)} px) is ${h.dist} away from the code ${h.near.color.toLowerCase()}, which ${codeMeaning(h.near)}: it is most likely the same code; add it to the sheet with the same meaning`
+      : `${h.color} (${label(h.n)} px) is a bright key colour that no code covers`);
+    add(out, "warn", "codes-unmapped-bright",
+      `The picture layer ${layer.id} on the ${sheet} sheet uses the colour codes "${codes.name || layer.codes}", but bright colours in its picture match no code and are drawn as they are on the body. ${parts.join(". ")}.${hits.length > 4 ? ` ${hits.length - 4} more.` : ""}`,
+      sheet, layer.id);
   }
 
   // A coded layer whose picture has colours that no code in its sheet matches: say how many and how many pixels.
@@ -298,7 +348,7 @@
       const left = RCG.codes.unmapped(image, codes);
       if (!left.length) continue;
       const pixels = left.reduce((n, c) => n + c.count, 0);
-      if (codes.others !== "hide") faceFillCheck(layer, sheet, codes, image, out);
+      if (codes.others !== "hide") { faceFillCheck(layer, sheet, codes, image, out); brightUnmappedCheck(layer, sheet, codes, (layer.anchor || "sheet") === "sheet" && RCG.parttools?.active(layer) && RCG.parttools.fits(image) ? RCG.parttools.apply(image, layer) : image, out); }
       add(out, "info", "codes-unmapped",
         `The picture layer ${layer.id} on the ${sheet} sheet uses the colour codes "${codes.name || layer.codes}", but ${label(left.length)} ${left.length === 1 ? "colour" : "colours"} in its picture (${label(pixels)} ${pixels === 1 ? "pixel" : "pixels"}) ${left.length === 1 ? "is" : "are"} not in the sheet. ${codes.others === "hide" ? (left.length === 1 ? "It is" : "They are") + " left out." : (left.length === 1 ? "It is" : "They are") + " drawn as " + (left.length === 1 ? "it is" : "they are") + "."}`,
         sheet, layer.id);

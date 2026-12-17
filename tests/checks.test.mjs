@@ -164,6 +164,41 @@ test("a field of short vertical dashes gets the repeating-pattern note; random n
   assert.equal(pieceProject(noise).results().filter(r => r.code === "repeating-pattern").length, 0);
 });
 
+test("a row of outlined colour swatches inside a leg square gets the maker-key warning; outside the squares or with 3 swatches it does not", () => {
+  // Swatches 12x12, outlined in black (14 px pitch), at (x0, y0). The right leg's front square is x 217-281, y 355-483.
+  const COLORS = [[255, 0, 255], [255, 0, 0], [0, 0, 255], [0, 255, 255], [0, 255, 0], [128, 128, 128]];
+  const keyPicture = (x0, y0, count) => {
+    const pic = { width: 585, height: 559, data: new Uint8ClampedArray(585 * 559 * 4) };
+    for (let k = 0; k < count; k++) for (let y = 0; y < 14; y++) for (let x = 0; x < 14; x++) {
+      const edge = x === 0 || y === 0 || x === 13 || y === 13;
+      pic.data.set(edge ? [0, 0, 0, 255] : [...COLORS[k], 255], ((y0 + y) * 585 + x0 + k * 14 + x) * 4);
+    }
+    return pic;
+  };
+  const run = pic => pieceProject(pic, {}).results().filter(r => r.code === "maker-key");
+  const hit = run(keyPicture(220, 400, 6));
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].level, "warn");
+  assert.match(hit[0].message, /L1.*shirt sheet has a row of 6 colour swatches inside the template squares at x 221-303, y 401-413/);
+  assert.equal(run(keyPicture(20, 20, 6)).length, 0);       // outside all squares (top-left corner of the sheet)
+  assert.equal(run(keyPicture(220, 400, 3)).length, 0);
+  assert.equal(globalThis.RCG.piece.keyRows(keyPicture(20, 20, 6))[0].inFaces, 0);
+  // pixel art: six such rows stacked in the square is a pattern, not a key
+  const grid = keyPicture(220, 400, 6);
+  for (let r = 1; r < 6; r++) for (let y = 0; y < 14; y++) grid.data.copyWithin(((400 + r * 16 + y) * 585 + 220) * 4, ((400 + y) * 585 + 220) * 4, ((400 + y) * 585 + 220 + 84) * 4);
+  assert.equal(run(grid).length, 0);
+});
+
+test("a line colour 5 off a lime code gets the bright-unmapped warning naming the code; the exact code colour does not", () => {
+  const LIME = { name: "lime sheet", tolerance: 0, others: "keep", codes: [{ color: "#b6ff00", to: "black", opacity: 0.08 }] };
+  const lines = rgb => sheetPicture((fx, fy, x, y) => (x >= 231 && x < 359 && y >= 74 && y < 202 && fy % 4 === 0 ? [...rgb, 255] : null));
+  const hit = pieceProject(lines([0xbb, 0xff, 0]), {}, LIME).results().filter(r => r.code === "codes-unmapped-bright");
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].level, "warn");
+  assert.match(hit[0].message, /#bbff00 \([\d,]+ px\) is 5 away from the code #b6ff00, which draws black at 8%/);
+  assert.equal(pieceProject(lines([0xb6, 0xff, 0]), {}, LIME).results().filter(r => r.code === "codes-unmapped-bright").length, 0);
+});
+
 // ---- Linked garment halves -----------------------------------------------------------------------------
 
 const flat = (width, height, rgba) => { const d = new Uint8ClampedArray(width * height * 4); for (let i = 0; i < d.length; i += 4) d.set(rgba, i); return { width, height, data: d }; };
